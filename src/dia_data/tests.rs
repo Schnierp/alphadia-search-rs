@@ -16,6 +16,8 @@ fn create_mock_alpha_raw_view<'a>(
     peak_intensity: &'a [f32],
     cycle: &'a [f32],
 ) -> AlphaRawView<'a> {
+    // Empty scan_idx — non-mobility path
+    static EMPTY_SCAN: &[u16] = &[];
     AlphaRawView {
         spectrum_delta_scan_idx: ArrayView1::from(spectrum_delta_scan_idx),
         isolation_lower_mz: ArrayView1::from(isolation_lower_mz),
@@ -27,6 +29,35 @@ fn create_mock_alpha_raw_view<'a>(
         peak_mz: ArrayView1::from(peak_mz),
         peak_intensity: ArrayView1::from(peak_intensity),
         cycle: ArrayView4::from_shape([1, 1, 1, 1], cycle).unwrap(),
+        spectrum_scan_idx: ArrayView1::from(EMPTY_SCAN),
+    }
+}
+
+fn create_mock_alpha_raw_view_with_mobility<'a>(
+    spectrum_delta_scan_idx: &'a [i64],
+    isolation_lower_mz: &'a [f32],
+    isolation_upper_mz: &'a [f32],
+    spectrum_peak_start_idx: &'a [i64],
+    spectrum_peak_stop_idx: &'a [i64],
+    spectrum_cycle_idx: &'a [i64],
+    spectrum_rt: &'a [f32],
+    peak_mz: &'a [f32],
+    peak_intensity: &'a [f32],
+    cycle: &'a [f32],
+    spectrum_scan_idx: &'a [u16],
+) -> AlphaRawView<'a> {
+    AlphaRawView {
+        spectrum_delta_scan_idx: ArrayView1::from(spectrum_delta_scan_idx),
+        isolation_lower_mz: ArrayView1::from(isolation_lower_mz),
+        isolation_upper_mz: ArrayView1::from(isolation_upper_mz),
+        spectrum_peak_start_idx: ArrayView1::from(spectrum_peak_start_idx),
+        spectrum_peak_stop_idx: ArrayView1::from(spectrum_peak_stop_idx),
+        spectrum_cycle_idx: ArrayView1::from(spectrum_cycle_idx),
+        spectrum_rt: ArrayView1::from(spectrum_rt),
+        peak_mz: ArrayView1::from(peak_mz),
+        peak_intensity: ArrayView1::from(peak_intensity),
+        cycle: ArrayView4::from_shape([1, 1, 1, 1], cycle).unwrap(),
+        spectrum_scan_idx: ArrayView1::from(spectrum_scan_idx),
     }
 }
 
@@ -221,9 +252,17 @@ fn test_empty_data_handling() {
 }
 
 #[test]
-fn test_has_mobility() {
+fn test_has_mobility_false_without_mobility_values() {
+    // has_mobility() is driven by the mobility_values array, not scan_idx in AlphaRawView
     let dia_data = DIAData::new();
     assert_eq!(dia_data.has_mobility(), false);
+}
+
+#[test]
+fn test_has_mobility_true_when_mobility_values_populated() {
+    let mut dia_data = DIAData::new();
+    dia_data.mobility_values = numpy::ndarray::Array1::from_vec(vec![0.6, 0.7, 0.8, 0.9, 1.0]);
+    assert_eq!(dia_data.has_mobility(), true);
 }
 
 #[test]
@@ -233,10 +272,112 @@ fn test_has_ms1() {
 }
 
 #[test]
-fn test_mobility_values() {
-    let dia_data = DIAData::new();
-    let expected_mobility_values = vec![1e-6, 0.0];
-    assert_eq!(dia_data.mobility_values(), expected_mobility_values);
+fn test_mobility_values_empty_by_default() {
+    pyo3::prepare_freethreaded_python();
+    Python::with_gil(|py| {
+        let dia_data = DIAData::new();
+        let mv = dia_data.mobility_values(py);
+        assert_eq!(mv.len(), 0);
+    });
+}
+
+#[test]
+fn test_mobility_values_roundtrip() {
+    pyo3::prepare_freethreaded_python();
+    Python::with_gil(|py| {
+        let mut dia_data = DIAData::new();
+        dia_data.mobility_values =
+            numpy::ndarray::Array1::from_vec(vec![0.60f32, 0.70, 0.80, 0.90, 1.00]);
+        let mv = dia_data.mobility_values(py);
+        let mv_vec: Vec<f32> = mv.to_vec().unwrap();
+        assert_eq!(mv_vec, vec![0.60f32, 0.70, 0.80, 0.90, 1.00]);
+    });
+}
+
+#[test]
+fn test_scan_indices_stored_for_mobility_data() {
+    // Build a two-spectrum dataset with distinct scan indices per peak
+    let spectrum_delta_scan_idx = [0i64, 0];
+    let isolation_lower_mz = [100.0f32, 100.0];
+    let isolation_upper_mz = [125.0f32, 125.0];
+    let spectrum_peak_start_idx = [0i64, 2];
+    let spectrum_peak_stop_idx = [2i64, 4];
+    let spectrum_cycle_idx = [0i64, 1];
+    let spectrum_rt = [1.0f32, 1.1];
+    // Two peaks per spectrum, all at the same m/z so they land in the same mz_idx slice
+    let peak_mz = [110.0f32, 110.0, 110.0, 110.0];
+    let peak_intensity = [100.0f32, 200.0, 300.0, 400.0];
+    // Per-peak scan indices: peaks 0,1 from spectrum 0 have scans 5,6;
+    //                        peaks 2,3 from spectrum 1 have scans 7,8
+    let spectrum_scan_idx = [5u16, 6, 7, 8];
+    let cycle_data = [1.0f32];
+
+    let alpha_raw_view = create_mock_alpha_raw_view_with_mobility(
+        &spectrum_delta_scan_idx,
+        &isolation_lower_mz,
+        &isolation_upper_mz,
+        &spectrum_peak_start_idx,
+        &spectrum_peak_stop_idx,
+        &spectrum_cycle_idx,
+        &spectrum_rt,
+        &peak_mz,
+        &peak_intensity,
+        &cycle_data,
+        &spectrum_scan_idx,
+    );
+
+    assert!(alpha_raw_view.has_mobility());
+
+    use crate::dia_data_builder::DIADataBuilder;
+    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw_view);
+
+    let obs = &dia_data.quadrupole_observations[0];
+    // scan_indices should be non-empty and the same length as cycle_indices
+    assert_eq!(obs.scan_indices.len(), obs.cycle_indices.len());
+    assert!(!obs.scan_indices.is_empty());
+    // All stored scan values should be within our input range [5, 8]
+    for &s in &obs.scan_indices {
+        assert!(s >= 5 && s <= 8, "unexpected scan index {s}");
+    }
+}
+
+#[test]
+fn test_scan_indices_empty_for_non_mobility_data() {
+    let spectrum_delta_scan_idx = [0i64, 0];
+    let isolation_lower_mz = [100.0f32, 100.0];
+    let isolation_upper_mz = [125.0f32, 125.0];
+    let spectrum_peak_start_idx = [0i64, 2];
+    let spectrum_peak_stop_idx = [2i64, 4];
+    let spectrum_cycle_idx = [0i64, 1];
+    let spectrum_rt = [1.0f32, 1.1];
+    let peak_mz = [110.0f32, 115.0, 111.0, 116.0];
+    let peak_intensity = [1000.0f32, 1100.0, 1200.0, 1300.0];
+    let cycle_data = [1.0f32];
+
+    let alpha_raw_view = create_mock_alpha_raw_view(
+        &spectrum_delta_scan_idx,
+        &isolation_lower_mz,
+        &isolation_upper_mz,
+        &spectrum_peak_start_idx,
+        &spectrum_peak_stop_idx,
+        &spectrum_cycle_idx,
+        &spectrum_rt,
+        &peak_mz,
+        &peak_intensity,
+        &cycle_data,
+    );
+
+    assert!(!alpha_raw_view.has_mobility());
+
+    use crate::dia_data_builder::DIADataBuilder;
+    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw_view);
+
+    for obs in &dia_data.quadrupole_observations {
+        assert!(
+            obs.scan_indices.is_empty(),
+            "scan_indices should be empty for non-mobility data"
+        );
+    }
 }
 
 #[test]

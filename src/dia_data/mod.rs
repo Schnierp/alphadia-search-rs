@@ -18,6 +18,9 @@ pub struct DIAData {
     pub quadrupole_observations: Vec<QuadrupoleObservation>,
     pub rt_values: Array1<f32>,
     pub cycle: Array4<f32>,
+    /// 1/K0 lookup table (length = number of mobility scans per frame).
+    /// Empty for non-mobility instruments; non-empty signals has_mobility() = true.
+    pub mobility_values: Array1<f32>,
 }
 
 impl Default for DIAData {
@@ -35,11 +38,26 @@ impl DIAData {
             quadrupole_observations: Vec::new(),
             rt_values: Array1::zeros((0,)),
             cycle: Array4::zeros((0, 0, 0, 0)),
+            mobility_values: Array1::zeros((0,)),
         }
     }
 
     #[staticmethod]
     #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (
+        spectrum_delta_scan_idx,
+        isolation_lower_mz,
+        isolation_upper_mz,
+        spectrum_peak_start_idx,
+        spectrum_peak_stop_idx,
+        spectrum_cycle_idx,
+        spectrum_rt,
+        peak_mz,
+        peak_intensity,
+        cycle,
+        spectrum_scan_idx=None,
+        mobility_values=None,
+    ))]
     pub fn from_arrays<'py>(
         spectrum_delta_scan_idx: PyReadonlyArray1<'py, i64>,
         isolation_lower_mz: PyReadonlyArray1<'py, f32>,
@@ -52,7 +70,22 @@ impl DIAData {
         peak_intensity: PyReadonlyArray1<'py, f32>,
         cycle: PyReadonlyArray4<'py, f32>,
         _py: Python<'py>,
+        // Optional mobility arrays — callers that don't have mobility data omit
+        // these (Python keyword arguments with defaults).
+        spectrum_scan_idx: Option<PyReadonlyArray1<'py, u16>>,
+        mobility_values: Option<PyReadonlyArray1<'py, f32>>,
     ) -> PyResult<Self> {
+        // Build a zero-length scan_idx array when not provided so AlphaRawView
+        // can always hold a valid (possibly empty) view.
+        let scan_idx_owned: Array1<u16>;
+        let scan_idx_view = match &spectrum_scan_idx {
+            Some(arr) => arr.as_array(),
+            None => {
+                scan_idx_owned = Array1::zeros(0);
+                scan_idx_owned.view()
+            }
+        };
+
         let alpha_raw_view = AlphaRawView::new(
             spectrum_delta_scan_idx.as_array(),
             isolation_lower_mz.as_array(),
@@ -64,10 +97,17 @@ impl DIAData {
             peak_mz.as_array(),
             peak_intensity.as_array(),
             cycle.as_array(),
+            scan_idx_view,
         );
 
         // Use optimized builder
-        let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw_view);
+        let mut dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw_view);
+
+        // Store the 1/K0 lookup table when provided
+        if let Some(mv) = mobility_values {
+            dia_data.mobility_values = mv.as_array().to_owned();
+        }
+
         Ok(dia_data)
     }
 
@@ -111,7 +151,7 @@ impl DIAData {
 
     #[getter]
     pub fn has_mobility(&self) -> bool {
-        false
+        !self.mobility_values.is_empty()
     }
 
     #[getter]
@@ -120,8 +160,8 @@ impl DIAData {
     }
 
     #[getter]
-    pub fn mobility_values(&self) -> Vec<f32> {
-        vec![1e-6, 0.0]
+    pub fn mobility_values<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f32>> {
+        PyArray1::from_array(py, &self.mobility_values)
     }
 
     #[getter]

@@ -19,6 +19,17 @@ impl DIADataBuilder {
             quadrupole_observations,
             rt_values: alpha_raw_view.spectrum_rt.to_owned(),
             cycle: alpha_raw_view.cycle.to_owned(),
+            mobility_values: if alpha_raw_view.has_mobility() {
+                // Stored as a contiguous owned array; Python passes mobility_values
+                // (the 1/K0 lookup table) via from_arrays() and it is kept here
+                // for has_mobility() / mobility_values() queries from Python.
+                // At this point we don't have direct access to the lookup table
+                // (it comes in via from_arrays, not AlphaRawView) — the field
+                // will be populated by from_arrays() after builder returns.
+                numpy::ndarray::Array1::zeros(0)
+            } else {
+                numpy::ndarray::Array1::zeros(0)
+            },
         }
     }
 
@@ -28,6 +39,8 @@ impl DIADataBuilder {
         alpha_raw_view: &AlphaRawView,
     ) -> Vec<QuadrupoleObservation> {
         use rayon::prelude::*;
+
+        let has_mobility = alpha_raw_view.has_mobility();
 
         // Find the maximum delta_scan_idx (around 300)
         let max_delta_scan_idx = alpha_raw_view
@@ -41,7 +54,7 @@ impl DIADataBuilder {
         let observations: Vec<QuadrupoleObservation> = (0..=max_delta_scan_idx)
             .into_par_iter()
             .map(|delta_scan_idx| {
-                Self::build_single_observation_rayon(alpha_raw_view, delta_scan_idx)
+                Self::build_single_observation_rayon(alpha_raw_view, delta_scan_idx, has_mobility)
             })
             .collect();
 
@@ -52,6 +65,7 @@ impl DIADataBuilder {
     fn build_single_observation_rayon(
         alpha_raw_view: &AlphaRawView,
         target_delta_scan_idx: i64,
+        has_mobility: bool,
     ) -> QuadrupoleObservation {
         let mz_index = MZIndex::global();
         // 2.1: Get all spectra with this delta_scan_idx and build list with spectra_idx
@@ -70,8 +84,13 @@ impl DIADataBuilder {
 
         if matching_spectra.is_empty() {
             // Return empty observation for missing delta_scan_idx
-            let mut empty_obs =
-                QuadrupoleObservation::new_with_capacity([0.0, 0.0], 0, mz_index.len(), 0);
+            let mut empty_obs = QuadrupoleObservation::new_with_capacity(
+                [0.0, 0.0],
+                0,
+                mz_index.len(),
+                0,
+                has_mobility,
+            );
             // Finalize all slices to ensure slice_starts has correct length
             for _ in 0..mz_index.len() {
                 empty_obs.finalize_slice();
@@ -91,7 +110,8 @@ impl DIADataBuilder {
         let num_cycles = unique_cycles.len();
 
         // 2.2: Sort peaks and accumulate QuadrupoleObservationNextGen in parallel
-        let mut all_peaks: Vec<(usize, u16, f32)> = Vec::new();
+        // Tuple: (mz_idx, cycle_idx, scan_idx, intensity)
+        let mut all_peaks: Vec<(usize, u16, u16, f32)> = Vec::new();
 
         // Collect all peaks from matching spectra
         for &spectrum_idx in &matching_spectra {
@@ -103,14 +123,19 @@ impl DIADataBuilder {
                 let mz = alpha_raw_view.peak_mz[peak_idx];
                 let intensity = alpha_raw_view.peak_intensity[peak_idx];
                 let mz_idx = mz_index.find_closest_index(mz);
+                let scan_idx = if has_mobility {
+                    alpha_raw_view.spectrum_scan_idx[peak_idx]
+                } else {
+                    0u16
+                };
 
-                all_peaks.push((mz_idx, cycle_idx, intensity));
+                all_peaks.push((mz_idx, cycle_idx, scan_idx, intensity));
             }
         }
 
         // Sort peaks by (mz_idx, cycle_idx) to preserve temporal order within each mz_idx
         // This is critical for binary search correctness in fill_xic_slice
-        all_peaks.sort_by_key(|(mz_idx, cycle_idx, _)| (*mz_idx, *cycle_idx));
+        all_peaks.sort_by_key(|(mz_idx, cycle_idx, _, _)| (*mz_idx, *cycle_idx));
 
         // Build observation with sorted peaks
         let mut obs = QuadrupoleObservation::new_with_capacity(
@@ -118,6 +143,7 @@ impl DIADataBuilder {
             num_cycles,
             mz_index.len(),
             all_peaks.len(),
+            has_mobility,
         );
 
         let mut current_mz_idx = 0;
@@ -126,8 +152,8 @@ impl DIADataBuilder {
         while current_mz_idx < mz_index.len() {
             // Add all peaks for current mz_idx
             while peak_idx < all_peaks.len() && all_peaks[peak_idx].0 == current_mz_idx {
-                let (_, cycle_idx, intensity) = all_peaks[peak_idx];
-                obs.add_peak_data(cycle_idx, intensity);
+                let (_, cycle_idx, scan_idx, intensity) = all_peaks[peak_idx];
+                obs.add_peak_data(cycle_idx, scan_idx, intensity);
                 peak_idx += 1;
             }
 

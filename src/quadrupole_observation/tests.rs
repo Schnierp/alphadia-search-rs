@@ -4,26 +4,34 @@ use numpy::ndarray::Array1;
 
 #[test]
 fn test_optimized_observation_creation() {
-    let obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 10, 1000, 5000);
+    let obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 10, 1000, 5000, false);
 
     assert_eq!(obs.isolation_window, [100.0, 150.0]);
     assert_eq!(obs.num_cycles, 10);
     assert_eq!(obs.slice_starts.len(), 1); // Just the initial 0
     assert_eq!(obs.cycle_indices.capacity(), 5000);
     assert_eq!(obs.intensities.capacity(), 5000);
+    assert_eq!(obs.scan_indices.capacity(), 0); // no mobility
+}
+
+#[test]
+fn test_observation_creation_with_mobility() {
+    let obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 10, 1000, 5000, true);
+
+    assert_eq!(obs.scan_indices.capacity(), 5000);
 }
 
 #[test]
 fn test_slice_data_access() {
-    let mut obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 5, 3, 6);
+    let mut obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 5, 3, 6, false);
 
     // Add data for slice 0
-    obs.add_peak_data(1, 100.0);
-    obs.add_peak_data(2, 200.0);
+    obs.add_peak_data(1, 0, 100.0);
+    obs.add_peak_data(2, 0, 200.0);
     obs.finalize_slice();
 
     // Add data for slice 1
-    obs.add_peak_data(3, 300.0);
+    obs.add_peak_data(3, 0, 300.0);
     obs.finalize_slice();
 
     // Add data for slice 2 (empty)
@@ -47,19 +55,19 @@ fn test_slice_data_access() {
 
 #[test]
 fn test_peak_data_building() {
-    let mut obs = QuadrupoleObservation::new_with_capacity([200.0, 250.0], 8, 2, 10);
+    let mut obs = QuadrupoleObservation::new_with_capacity([200.0, 250.0], 8, 2, 10, false);
 
     // Build first slice with multiple peaks
-    obs.add_peak_data(0, 1000.0);
-    obs.add_peak_data(1, 1100.0);
-    obs.add_peak_data(4, 1400.0);
+    obs.add_peak_data(0, 0, 1000.0);
+    obs.add_peak_data(1, 0, 1100.0);
+    obs.add_peak_data(4, 0, 1400.0);
     obs.finalize_slice();
 
     // Build second slice with different peaks
-    obs.add_peak_data(2, 2200.0);
-    obs.add_peak_data(3, 2300.0);
-    obs.add_peak_data(5, 2500.0);
-    obs.add_peak_data(7, 2700.0);
+    obs.add_peak_data(2, 0, 2200.0);
+    obs.add_peak_data(3, 0, 2300.0);
+    obs.add_peak_data(5, 0, 2500.0);
+    obs.add_peak_data(7, 0, 2700.0);
     obs.finalize_slice();
 
     // Verify slice_starts structure
@@ -71,6 +79,8 @@ fn test_peak_data_building() {
         obs.intensities,
         vec![1000.0, 1100.0, 1400.0, 2200.0, 2300.0, 2500.0, 2700.0]
     );
+    // Non-mobility: scan_indices stays empty
+    assert!(obs.scan_indices.is_empty());
 
     // Test slice access
     let (cycles0, intensities0) = obs.get_slice_data(0);
@@ -83,17 +93,33 @@ fn test_peak_data_building() {
 }
 
 #[test]
+fn test_peak_data_building_with_mobility() {
+    let mut obs = QuadrupoleObservation::new_with_capacity([200.0, 250.0], 8, 2, 4, true);
+
+    obs.add_peak_data(0, 10, 1000.0);
+    obs.add_peak_data(1, 11, 1100.0);
+    obs.finalize_slice();
+
+    obs.add_peak_data(2, 12, 2200.0);
+    obs.add_peak_data(3, 13, 2300.0);
+    obs.finalize_slice();
+
+    assert_eq!(obs.scan_indices, vec![10, 11, 12, 13]);
+    assert_eq!(obs.scan_indices.len(), obs.cycle_indices.len());
+}
+
+#[test]
 fn test_fill_xic_slice_basic() {
     // Create a mock MZIndex to avoid index out of bounds issues
     let mz_index = MZIndex::new();
 
     // Create observation with enough slices to match a small subset of mz_index
     let num_slices = 10;
-    let mut obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 5, num_slices, 20);
+    let mut obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 5, num_slices, 20, false);
 
     // Add data for the first few slices only
     for slice_idx in 0..5 {
-        obs.add_peak_data(slice_idx as u16, (slice_idx as f32 + 1.0) * 100.0);
+        obs.add_peak_data(slice_idx as u16, 0, (slice_idx as f32 + 1.0) * 100.0);
         obs.finalize_slice();
     }
 
@@ -126,11 +152,11 @@ fn test_fill_xic_slice_cycle_range() {
 
     // Create observation with enough slices
     let num_slices = 10;
-    let mut obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 10, num_slices, 50);
+    let mut obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 10, num_slices, 50, false);
 
     // Add data to first slice only, across all cycles
     for cycle in 0..10 {
-        obs.add_peak_data(cycle, (cycle as f32) * 100.0);
+        obs.add_peak_data(cycle, 0, (cycle as f32) * 100.0);
     }
     obs.finalize_slice();
 
@@ -159,11 +185,11 @@ fn test_fill_xic_slice_cycle_range() {
 
 #[test]
 fn test_fill_xic_slice_mass_tolerance() {
-    let mut obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 3, 5, 6);
+    let mut obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 3, 5, 6, false);
 
     // Add data to different slices
     for i in 0..5 {
-        obs.add_peak_data(1, 100.0 * (i as f32 + 1.0));
+        obs.add_peak_data(1, 0, 100.0 * (i as f32 + 1.0));
         obs.finalize_slice();
     }
 
@@ -192,14 +218,14 @@ fn test_fill_xic_slice_mass_tolerance() {
 #[test]
 fn test_edge_cases() {
     // Test empty observation
-    let obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 5, 0, 0);
+    let obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 5, 0, 0, false);
 
     assert_eq!(obs.slice_starts.len(), 1);
     assert_eq!(obs.cycle_indices.len(), 0);
     assert_eq!(obs.intensities.len(), 0);
 
     // Test single slice with no data
-    let mut obs2 = QuadrupoleObservation::new_with_capacity([200.0, 250.0], 3, 1, 0);
+    let mut obs2 = QuadrupoleObservation::new_with_capacity([200.0, 250.0], 3, 1, 0, false);
     obs2.finalize_slice();
 
     let (cycles, intensities) = obs2.get_slice_data(0);
@@ -209,14 +235,14 @@ fn test_edge_cases() {
 
 #[test]
 fn test_isolation_window_validation() {
-    let obs1 = QuadrupoleObservation::new_with_capacity([500.0, 600.0], 15, 100, 1000);
+    let obs1 = QuadrupoleObservation::new_with_capacity([500.0, 600.0], 15, 100, 1000, false);
 
     assert_eq!(obs1.isolation_window[0], 500.0);
     assert_eq!(obs1.isolation_window[1], 600.0);
     assert_eq!(obs1.num_cycles, 15);
 
     // Test different isolation window
-    let obs2 = QuadrupoleObservation::new_with_capacity([300.5, 325.8], 8, 50, 200);
+    let obs2 = QuadrupoleObservation::new_with_capacity([300.5, 325.8], 8, 50, 200, false);
 
     assert_eq!(obs2.isolation_window[0], 300.5);
     assert_eq!(obs2.isolation_window[1], 325.8);
@@ -225,14 +251,14 @@ fn test_isolation_window_validation() {
 
 #[test]
 fn test_large_data_handling() {
-    let mut obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 1000, 100, 10000);
+    let mut obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 1000, 100, 10000, false);
 
     // Add data to multiple slices with many peaks
     for slice_idx in 0..10 {
         for peak_idx in 0..100 {
             let cycle = (slice_idx * 10 + peak_idx) % 1000;
             let intensity = (slice_idx as f32) * 100.0 + (peak_idx as f32);
-            obs.add_peak_data(cycle as u16, intensity);
+            obs.add_peak_data(cycle as u16, 0, intensity);
         }
         obs.finalize_slice();
     }
@@ -254,7 +280,7 @@ fn test_large_data_handling() {
 
 #[test]
 fn test_memory_footprint() {
-    let obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 10, 100, 1000);
+    let obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 10, 100, 1000, false);
 
     let memory_bytes = obs.memory_footprint_bytes();
     assert!(memory_bytes > 0);

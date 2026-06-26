@@ -8,6 +8,13 @@ mod tests;
 ///
 /// Instead of millions of XICSlice objects with individual Vec allocations,
 /// this uses consolidated arrays with index-based slicing.
+///
+/// `scan_indices` is parallel to `cycle_indices` and `intensities`: it stores
+/// the per-peak ion-mobility scan index (timsTOF: scan within the TIMS push).
+/// For non-mobility instruments it is always empty (len == 0).  The scan
+/// dimension is not yet used for filtering here — that is Step 3 (build-time
+/// scan-band partitioning).  Storing it now gives us the data we need for
+/// Step 3 without an additional rebuild of the index.
 #[derive(Debug, Clone)]
 pub struct QuadrupoleObservation {
     pub isolation_window: [f32; 2],
@@ -22,6 +29,10 @@ pub struct QuadrupoleObservation {
 
     /// All intensities concatenated from all slices
     pub intensities: Vec<f32>,
+
+    /// Per-peak ion-mobility scan index, parallel to cycle_indices / intensities.
+    /// Empty for non-mobility instruments.
+    pub scan_indices: Vec<u16>,
 }
 
 impl QuadrupoleObservation {
@@ -31,6 +42,7 @@ impl QuadrupoleObservation {
         num_cycles: usize,
         mz_index_len: usize,
         total_peaks: usize,
+        has_mobility: bool,
     ) -> Self {
         let mut slice_starts = Vec::with_capacity(mz_index_len + 1);
         slice_starts.push(0); // First slice starts at 0
@@ -41,6 +53,11 @@ impl QuadrupoleObservation {
             slice_starts,
             cycle_indices: Vec::with_capacity(total_peaks),
             intensities: Vec::with_capacity(total_peaks),
+            scan_indices: if has_mobility {
+                Vec::with_capacity(total_peaks)
+            } else {
+                Vec::new()
+            },
         }
     }
 
@@ -55,10 +72,16 @@ impl QuadrupoleObservation {
         )
     }
 
-    /// Add peak data for a specific mz_index (used during building)
-    pub fn add_peak_data(&mut self, cycle_idx: u16, intensity: f32) {
+    /// Add peak data for a specific mz_index (used during building).
+    /// `scan_idx` is the ion-mobility scan index; pass 0 for non-mobility data
+    /// but only push to `scan_indices` when the observation was built with
+    /// has_mobility=true (i.e. scan_indices has non-zero capacity).
+    pub fn add_peak_data(&mut self, cycle_idx: u16, scan_idx: u16, intensity: f32) {
         self.cycle_indices.push(cycle_idx);
         self.intensities.push(intensity);
+        if self.scan_indices.capacity() > 0 {
+            self.scan_indices.push(scan_idx);
+        }
     }
 
     /// Finalize a slice by recording its end position
@@ -114,15 +137,17 @@ impl QuadrupoleObservation {
         total_size += std::mem::size_of::<[f32; 2]>(); // isolation_window
         total_size += std::mem::size_of::<usize>(); // num_cycles
 
-        // Vec overheads - only 3 total!
+        // Vec overheads
         total_size += std::mem::size_of::<Vec<u32>>(); // slice_starts
         total_size += std::mem::size_of::<Vec<u16>>(); // cycle_indices
         total_size += std::mem::size_of::<Vec<f32>>(); // intensities
+        total_size += std::mem::size_of::<Vec<u16>>(); // scan_indices
 
         // Actual data
         total_size += self.slice_starts.len() * std::mem::size_of::<u32>();
         total_size += self.cycle_indices.len() * std::mem::size_of::<u16>();
         total_size += self.intensities.len() * std::mem::size_of::<f32>();
+        total_size += self.scan_indices.len() * std::mem::size_of::<u16>();
 
         total_size
     }

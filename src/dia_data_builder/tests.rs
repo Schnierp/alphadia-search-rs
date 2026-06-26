@@ -14,6 +14,7 @@ fn create_mock_alpha_raw_view<'a>(
     peak_intensity: &'a [f32],
     cycle: &'a [f32],
 ) -> AlphaRawView<'a> {
+    static EMPTY_SCAN: &[u16] = &[];
     AlphaRawView {
         spectrum_delta_scan_idx: ArrayView1::from(spectrum_delta_scan_idx),
         isolation_lower_mz: ArrayView1::from(isolation_lower_mz),
@@ -25,6 +26,7 @@ fn create_mock_alpha_raw_view<'a>(
         peak_mz: ArrayView1::from(peak_mz),
         peak_intensity: ArrayView1::from(peak_intensity),
         cycle: ArrayView4::from_shape([1, 1, 1, 1], cycle).unwrap(),
+        spectrum_scan_idx: ArrayView1::from(EMPTY_SCAN),
     }
 }
 

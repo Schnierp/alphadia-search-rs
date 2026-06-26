@@ -55,6 +55,7 @@ struct TestAlphaRawData {
     peak_mz_array: Array1<f32>,
     peak_intensity_array: Array1<f32>,
     cycle_data: Array4<f32>,
+    scan_idx_array: Array1<u16>,
 }
 
 impl TestAlphaRawData {
@@ -84,6 +85,7 @@ impl TestAlphaRawData {
             peak_mz_array: Array1::from_vec(peak_mz),
             peak_intensity_array: Array1::from_vec(peak_intensity),
             cycle_data: Array4::zeros((1, 1, 1, 1)),
+            scan_idx_array: Array1::zeros(0), // non-mobility
         }
     }
 
@@ -101,6 +103,7 @@ impl TestAlphaRawData {
             self.peak_mz_array.view(),
             self.peak_intensity_array.view(),
             self.cycle_data.view(),
+            self.scan_idx_array.view(),
         )
     }
 }

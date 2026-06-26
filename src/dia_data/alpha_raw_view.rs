@@ -18,6 +18,11 @@ pub struct AlphaRawView<'py> {
     pub peak_mz: ArrayBase<ViewRepr<&'py f32>, Dim<[usize; 1]>>,
     pub peak_intensity: ArrayBase<ViewRepr<&'py f32>, Dim<[usize; 1]>>,
     pub cycle: ArrayBase<ViewRepr<&'py f32>, Dim<[usize; 4]>>,
+    /// Per-peak ion-mobility scan index (timsTOF: scan within the TIMS push).
+    /// Length equals the total number of peaks (same as peak_mz / peak_intensity).
+    /// For non-mobility instruments supply a zero-length array; the builder
+    /// treats an absent scan index as scan 0 and has_mobility() returns false.
+    pub spectrum_scan_idx: ArrayBase<ViewRepr<&'py u16>, Dim<[usize; 1]>>,
 }
 
 impl<'py> AlphaRawView<'py> {
@@ -33,6 +38,7 @@ impl<'py> AlphaRawView<'py> {
         peak_mz: ArrayBase<ViewRepr<&'py f32>, Dim<[usize; 1]>>,
         peak_intensity: ArrayBase<ViewRepr<&'py f32>, Dim<[usize; 1]>>,
         cycle: ArrayBase<ViewRepr<&'py f32>, Dim<[usize; 4]>>,
+        spectrum_scan_idx: ArrayBase<ViewRepr<&'py u16>, Dim<[usize; 1]>>,
     ) -> Self {
         Self {
             spectrum_delta_scan_idx,
@@ -45,6 +51,13 @@ impl<'py> AlphaRawView<'py> {
             peak_mz,
             peak_intensity,
             cycle,
+            spectrum_scan_idx,
         }
+    }
+
+    /// Returns true when per-peak scan indices were provided (i.e. this is a
+    /// mobility-enabled acquisition such as timsTOF diaPASEF).
+    pub fn has_mobility(&self) -> bool {
+        !self.spectrum_scan_idx.is_empty()
     }
 }
