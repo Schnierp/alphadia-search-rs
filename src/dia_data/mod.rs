@@ -223,10 +223,17 @@ impl DIAData {
             result.peak_scan_idx.view(),
         );
 
-        let mut dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw_view);
+        let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw_view);
 
-        // Store 1/K0 lookup table — signals has_mobility() = true
-        dia_data.mobility_values = result.mobility_values;
+        // NOTE: We intentionally do NOT store mobility_values here (has_mobility() stays false).
+        // Scan indices are threaded through the QuadrupoleObservation structures for future
+        // Step 5 (scan-aware PeakGroupSelection), but the mobility optimizer in AlphaDIA
+        // currently has no support for scan-collapsed data: it would wait for mobility
+        // convergence that can never happen, yielding 0 identifications.
+        //
+        // When Step 5 lands (native 3D 1/K0 scoring), flip this back to:
+        //   dia_data.mobility_values = result.mobility_values;
+        // and set `has_native_mobility: bool` to gate the optimizer.
 
         Ok(dia_data)
     }
