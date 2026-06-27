@@ -6,6 +6,7 @@ use crate::dia_data_builder::DIADataBuilder;
 use crate::mz_index::MZIndex;
 use crate::quadrupole_observation::QuadrupoleObservation;
 use crate::rt_index::RTIndex;
+use crate::tims_converter;
 pub use alpha_raw_view::AlphaRawView;
 
 /// DIAData structure using optimized memory layout
@@ -107,6 +108,125 @@ impl DIAData {
         if let Some(mv) = mobility_values {
             dia_data.mobility_values = mv.as_array().to_owned();
         }
+
+        Ok(dia_data)
+    }
+
+    /// Convert raw timsTOF CSR arrays to a `DIAData` without going through Python.
+    ///
+    /// This replaces the `for f in range(n_frames)` loop in `tims_to_ng()` with a
+    /// parallel Rayon implementation that runs in seconds instead of minutes.
+    ///
+    /// # Python signature
+    ///
+    /// ```python
+    /// DIAData.from_tims_arrays(
+    ///     push_indices,       # uint32  (n_peaks,)
+    ///     tof_indptr,         # int64   (tof_max+1,)
+    ///     intensity_values,   # uint16  (n_peaks,)
+    ///     mz_values,          # float64 (tof_max,)   – converted to f32 inside Rust
+    ///     rt_values,          # float32 (n_frames,)  – already in seconds
+    ///     mobility_values,    # float32 (scan_max,)  – 1/K0 lookup table
+    ///     cycle,              # float32 (1, subcycle_len, scan_max, 2)
+    ///     n_frames,           # int
+    ///     scan_max,           # int
+    ///     cycle_len,          # int
+    /// )
+    /// ```
+    #[staticmethod]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (
+        push_indices,
+        tof_indptr,
+        intensity_values,
+        mz_values,
+        rt_values,
+        mobility_values,
+        cycle,
+        n_frames,
+        scan_max,
+        cycle_len,
+    ))]
+    pub fn from_tims_arrays<'py>(
+        push_indices: PyReadonlyArray1<'py, u32>,
+        tof_indptr: PyReadonlyArray1<'py, i64>,
+        intensity_values: PyReadonlyArray1<'py, u16>,
+        mz_values: PyReadonlyArray1<'py, f64>,
+        rt_values: PyReadonlyArray1<'py, f32>,
+        mobility_values: PyReadonlyArray1<'py, f32>,
+        cycle: PyReadonlyArray4<'py, f32>,
+        n_frames: usize,
+        scan_max: usize,
+        cycle_len: usize,
+    ) -> PyResult<Self> {
+        // Validate cycle array shape: must be (1, cycle_len, scan_max, 2)
+        // Use ndarray ArrayView shape (always available without extra traits)
+        let cycle_arr = cycle.as_array();
+        let cycle_shape = cycle_arr.shape();
+        if cycle_shape[0] != 1 || cycle_shape[3] != 2 {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "cycle must have shape (1, cycle_len, scan_max, 2), got {:?}",
+                cycle_shape
+            )));
+        }
+
+        // Get contiguous slices for the converter
+        let push_slice = push_indices.as_slice().map_err(|_| {
+            pyo3::exceptions::PyValueError::new_err("push_indices must be C-contiguous")
+        })?;
+        let tof_ptr_slice = tof_indptr.as_slice().map_err(|_| {
+            pyo3::exceptions::PyValueError::new_err("tof_indptr must be C-contiguous")
+        })?;
+        let int_slice = intensity_values.as_slice().map_err(|_| {
+            pyo3::exceptions::PyValueError::new_err("intensity_values must be C-contiguous")
+        })?;
+        let mz_slice = mz_values.as_slice().map_err(|_| {
+            pyo3::exceptions::PyValueError::new_err("mz_values must be C-contiguous")
+        })?;
+        let rt_slice = rt_values.as_slice().map_err(|_| {
+            pyo3::exceptions::PyValueError::new_err("rt_values must be C-contiguous")
+        })?;
+        let mob_slice = mobility_values.as_slice().map_err(|_| {
+            pyo3::exceptions::PyValueError::new_err("mobility_values must be C-contiguous")
+        })?;
+        let cycle_slice = cycle.as_slice().map_err(|_| {
+            pyo3::exceptions::PyValueError::new_err("cycle must be C-contiguous")
+        })?;
+
+        // Run Rust converter (parallel Rayon)
+        let result = tims_converter::convert(
+            push_slice,
+            tof_ptr_slice,
+            int_slice,
+            mz_slice,
+            rt_slice,
+            mob_slice,
+            cycle_slice,
+            n_frames,
+            scan_max,
+            cycle_len,
+        );
+
+        // Build AlphaRawView over the owned result arrays
+        let alpha_raw_view = AlphaRawView::new(
+            result.spectrum_delta_scan_idx.view(),
+            result.isolation_lower_mz.view(),
+            result.isolation_upper_mz.view(),
+            result.spectrum_peak_start_idx.view(),
+            result.spectrum_peak_stop_idx.view(),
+            result.spectrum_cycle_idx.view(),
+            result.spectrum_rt.view(),
+            result.peak_mz.view(),
+            result.peak_intensity.view(),
+            // cycle_arr is the ndarray view already extracted from the PyReadonlyArray4
+            cycle_arr,
+            result.peak_scan_idx.view(),
+        );
+
+        let mut dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw_view);
+
+        // Store 1/K0 lookup table — signals has_mobility() = true
+        dia_data.mobility_values = result.mobility_values;
 
         Ok(dia_data)
     }
