@@ -126,22 +126,43 @@ pub fn convert(
 
     // ── Step 5: per-frame peak arrays ───────────────────────────────────────
     // Each frame produces its own mz/intensity/scan_idx arrays.
-    // We build them in parallel and record lengths so we can build start/stop indices.
+    // Intensities at the same tof index are SUMMED across all scans (mobility
+    // collapse).  This mirrors the old Python `np.unique + np.add.at` approach
+    // and keeps output n_peaks at ~100 M rather than ~1.9 B, which is
+    // critical for memory and extraction performance.
+    //
+    // The representative scan index stored is the scan of the FIRST (lowest-scan)
+    // entry for each tof in the frame — scan information is not used downstream
+    // until native 3D 1/K0 scoring lands.
     let per_frame: Vec<(Vec<f32>, Vec<f32>, Vec<u16>)> = (0..n_frames)
         .into_par_iter()
         .map(|f| {
             let start = frame_boundaries[f];
             let stop = frame_boundaries[f + 1];
-            let len = stop - start;
-            if len == 0 {
+            if stop == start {
                 return (Vec::new(), Vec::new(), Vec::new());
             }
-            let mzs: Vec<f32> = sorted_tof[start..stop]
-                .iter()
-                .map(|&t| mz_values[t as usize] as f32)
-                .collect();
-            let ints: Vec<f32> = sorted_int[start..stop].to_vec();
-            let scans: Vec<u16> = sorted_scan[start..stop].to_vec();
+
+            // sorted_tof within [start, stop] is already sorted (from Step 3),
+            // so we do a single linear scan to group by tof and sum intensities.
+            let mut mzs: Vec<f32> = Vec::new();
+            let mut ints: Vec<f32> = Vec::new();
+            let mut scans: Vec<u16> = Vec::new();
+
+            let mut i = start;
+            while i < stop {
+                let tof = sorted_tof[i];
+                let mut sum_int = 0.0f32;
+                let first_scan = sorted_scan[i];
+                // consume all consecutive entries with the same tof
+                while i < stop && sorted_tof[i] == tof {
+                    sum_int += sorted_int[i];
+                    i += 1;
+                }
+                mzs.push(mz_values[tof as usize] as f32);
+                ints.push(sum_int);
+                scans.push(first_scan);
+            }
             (mzs, ints, scans)
         })
         .collect();
