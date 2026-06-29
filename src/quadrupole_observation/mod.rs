@@ -89,6 +89,142 @@ impl QuadrupoleObservation {
         self.slice_starts.push(self.cycle_indices.len() as u32);
     }
 
+    /// Get the scan indices for a specific mz_index slice.
+    ///
+    /// Returns an empty slice when `scan_indices` was not populated
+    /// (i.e. non-mobility instruments where `has_mobility=false`).
+    pub fn get_slice_scan_data(&self, mz_idx: usize) -> &[u16] {
+        if self.scan_indices.is_empty() {
+            return &[];
+        }
+        let start = self.slice_starts[mz_idx] as usize;
+        let stop = self.slice_starts[mz_idx + 1] as usize;
+        &self.scan_indices[start..stop]
+    }
+
+    /// Scan-band-filtered version of [`fill_xic_slice`].
+    ///
+    /// Accumulates intensity into `dense_xic` only for peaks whose scan index
+    /// falls within `[scan_start, scan_stop)`.  When `scan_indices` is empty
+    /// (non-mobility instrument), all peaks are accepted — equivalent to
+    /// calling [`fill_xic_slice`].
+    pub fn fill_xic_slice_for_scan_band(
+        &self,
+        mz_index: &MZIndex,
+        dense_xic: &mut ArrayViewMut1<f32>,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        scan_start: u16,
+        scan_stop: u16,
+        mass_tolerance: f32,
+        mz: f32,
+    ) {
+        let delta_mz = mz * mass_tolerance * 1e-6;
+        let lower_mz = mz - delta_mz;
+        let upper_mz = mz + delta_mz;
+
+        let has_scan = !self.scan_indices.is_empty();
+
+        for mz_idx in mz_index.mz_range_indices(lower_mz, upper_mz) {
+            let start = self.slice_starts[mz_idx] as usize;
+            let stop = self.slice_starts[mz_idx + 1] as usize;
+
+            let cycle_indices = &self.cycle_indices[start..stop];
+            let intensities = &self.intensities[start..stop];
+
+            // Binary search for cycle_start_idx
+            let start_pos = cycle_indices
+                .binary_search(&(cycle_start_idx as u16))
+                .unwrap_or_else(|idx| idx);
+
+            for i in start_pos..cycle_indices.len() {
+                let cycle_idx = cycle_indices[i] as usize;
+                if cycle_idx >= cycle_stop_idx {
+                    break;
+                }
+
+                // Apply scan band filter when scan data is available
+                if has_scan {
+                    let scan = self.scan_indices[start + i];
+                    if scan < scan_start || scan >= scan_stop {
+                        continue;
+                    }
+                }
+
+                dense_xic[cycle_idx - cycle_start_idx] += intensities[i];
+            }
+        }
+    }
+
+    /// Scan-band-filtered version of the combined XIC + m/z fill used in scoring.
+    ///
+    /// Accumulates intensity and running weighted-average m/z for peaks whose
+    /// scan index falls within `[scan_start, scan_stop)`.
+    pub fn fill_xic_and_mz_slice_for_scan_band(
+        &self,
+        mz_index: &MZIndex,
+        dense_xic: &mut ArrayViewMut1<f32>,
+        dense_mz: &mut ArrayViewMut1<f32>,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        scan_start: u16,
+        scan_stop: u16,
+        mass_tolerance: f32,
+        mz: f32,
+    ) {
+        let delta_mz = mz * mass_tolerance * 1e-6;
+        let lower_mz = mz - delta_mz;
+        let upper_mz = mz + delta_mz;
+
+        let has_scan = !self.scan_indices.is_empty();
+
+        for mz_idx in mz_index.mz_range_indices(lower_mz, upper_mz) {
+            let actual_mz = mz_index.mz[mz_idx];
+
+            let start = self.slice_starts[mz_idx] as usize;
+            let stop = self.slice_starts[mz_idx + 1] as usize;
+
+            let cycle_indices = &self.cycle_indices[start..stop];
+            let intensities = &self.intensities[start..stop];
+
+            // Binary search for cycle_start_idx
+            let start_pos = cycle_indices
+                .binary_search(&(cycle_start_idx as u16))
+                .unwrap_or_else(|idx| idx);
+
+            for i in start_pos..cycle_indices.len() {
+                let cycle_idx = cycle_indices[i] as usize;
+                if cycle_idx >= cycle_stop_idx {
+                    break;
+                }
+
+                // Apply scan band filter when scan data is available
+                if has_scan {
+                    let scan = self.scan_indices[start + i];
+                    if scan < scan_start || scan >= scan_stop {
+                        continue;
+                    }
+                }
+
+                let relative_idx = cycle_idx - cycle_start_idx;
+                let intensity = intensities[i];
+
+                dense_xic[relative_idx] += intensity;
+
+                if intensity > 0.0 {
+                    let prev_total_intensity = dense_xic[relative_idx] - intensity;
+                    if prev_total_intensity == 0.0 {
+                        dense_mz[relative_idx] = actual_mz;
+                    } else {
+                        dense_mz[relative_idx] = (dense_mz[relative_idx] * prev_total_intensity
+                            + actual_mz * intensity)
+                            / dense_xic[relative_idx];
+                    }
+                }
+            }
+        }
+    }
+
     /// Optimized fill_xic_slice method using direct array access
     pub fn fill_xic_slice(
         &self,
@@ -233,5 +369,53 @@ impl crate::traits::QuadrupoleObservationTrait for QuadrupoleObservation {
                 }
             }
         }
+    }
+
+    fn fill_xic_slice_for_scan_band(
+        &self,
+        mz_index: &crate::mz_index::MZIndex,
+        dense_xic: &mut numpy::ndarray::ArrayViewMut1<f32>,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        scan_start: u16,
+        scan_stop: u16,
+        mass_tolerance: f32,
+        mz: f32,
+    ) {
+        self.fill_xic_slice_for_scan_band(
+            mz_index,
+            dense_xic,
+            cycle_start_idx,
+            cycle_stop_idx,
+            scan_start,
+            scan_stop,
+            mass_tolerance,
+            mz,
+        )
+    }
+
+    fn fill_xic_and_mz_slice_for_scan_band(
+        &self,
+        mz_index: &crate::mz_index::MZIndex,
+        dense_xic: &mut numpy::ndarray::ArrayViewMut1<f32>,
+        dense_mz: &mut numpy::ndarray::ArrayViewMut1<f32>,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        scan_start: u16,
+        scan_stop: u16,
+        mass_tolerance: f32,
+        mz: f32,
+    ) {
+        self.fill_xic_and_mz_slice_for_scan_band(
+            mz_index,
+            dense_xic,
+            dense_mz,
+            cycle_start_idx,
+            cycle_stop_idx,
+            scan_start,
+            scan_stop,
+            mass_tolerance,
+            mz,
+        )
     }
 }

@@ -63,6 +63,55 @@ fn find_local_maxima(array: &Array1<f32>, offset: usize) -> (Vec<usize>, Vec<f32
     (indices, values)
 }
 
+/// Compute `(scan_start, scan_stop)` indices into the mobility lookup table for
+/// a predicted 1/K0 value and a tolerance (both in 1/K0 units).
+///
+/// Returns `(0, u16::MAX)` (= accept all scans) when:
+/// - `scan_tolerance == 0.0` (disabled), or
+/// - `mobility_values` is empty (non-timsTOF instrument), or
+/// - `predicted_1k0 == 0.0` (mobility not set for this precursor).
+///
+/// The timsTOF `mobility_values` array is ordered from **high to low** 1/K0
+/// (i.e. `mobility_values[0]` is the highest mobility).  To find the scan
+/// range `[predicted_1k0 - tol, predicted_1k0 + tol]` we search for the
+/// upper bound of the range in the descending array, then the lower bound.
+fn compute_scan_band(
+    mobility_values: &[f32],
+    predicted_1k0: f32,
+    scan_tolerance: f32,
+) -> (u16, u16) {
+    // Return "all scans" sentinel when filtering is disabled or data absent
+    if scan_tolerance == 0.0
+        || mobility_values.is_empty()
+        || predicted_1k0 == 0.0
+    {
+        return (0, u16::MAX);
+    }
+
+    let lo_1k0 = predicted_1k0 - scan_tolerance;
+    let hi_1k0 = predicted_1k0 + scan_tolerance;
+
+    // mobility_values is in DESCENDING order (high mobility first).
+    // We want all indices i where lo_1k0 <= mobility_values[i] <= hi_1k0.
+    //
+    // scan_start = first index where mobility_values[i] <= hi_1k0
+    //            = partition point of (x > hi_1k0) from the left
+    let scan_start = mobility_values.partition_point(|&x| x > hi_1k0);
+
+    // scan_stop = first index where mobility_values[i] < lo_1k0
+    //           = partition point of (x >= lo_1k0) from the left
+    let scan_stop = mobility_values.partition_point(|&x| x >= lo_1k0);
+
+    if scan_stop <= scan_start {
+        // No scans in range — return empty band but avoid panic; scorer will
+        // see zero XIC and produce low scores.
+        let mid = (scan_start as u16).saturating_add(1);
+        return (mid.saturating_sub(1), mid);
+    }
+
+    (scan_start as u16, scan_stop as u16)
+}
+
 #[pyclass]
 pub struct PeakGroupSelection {
     kernel: GaussianKernel,
@@ -147,12 +196,23 @@ impl PeakGroupSelection {
             return None;
         }
 
-        // Create dense XIC observation using the filtered precursor fragments
-        let dense_xic_obs = DenseXICObservation::new(
+        // Compute scan band from predicted mobility + tolerance.
+        // Returns (0, u16::MAX) when scan filtering is disabled or unavailable.
+        let (scan_start, scan_stop) = compute_scan_band(
+            dia_data.mobility_values(),
+            precursor.mobility,
+            self.params.scan_tolerance,
+        );
+
+        // Create dense XIC observation using the filtered precursor fragments,
+        // restricted to the mobility band if scan data is available.
+        let dense_xic_obs = DenseXICObservation::new_with_scan_band(
             dia_data,
             precursor.mz,
             cycle_start_idx,
             cycle_stop_idx,
+            scan_start,
+            scan_stop,
             mass_tolerance,
             &precursor.fragment_mz,
         );
@@ -173,20 +233,33 @@ impl PeakGroupSelection {
             let cycle_center_idx = local_maxima_indices[i];
             let score = local_maxima_values[i];
 
-            let cycle_start_idx = max(0, cycle_center_idx - self.params.peak_length);
-            let cycle_stop_idx = min(
+            let cand_cycle_start = max(0, cycle_center_idx - self.params.peak_length);
+            let cand_cycle_stop = min(
                 cycle_center_idx + self.params.peak_length + 1,
                 dia_data.rt_index().len(),
             );
 
-            let candidate = Candidate::new(
+            // Compute representative scan center (midpoint of band).
+            // u16::MAX sentinel means "all scans" — use 0 as placeholder.
+            let scan_center = if scan_stop == u16::MAX {
+                0usize
+            } else {
+                (scan_start as usize + scan_stop as usize) / 2
+            };
+            let scan_start_cand = if scan_stop == u16::MAX { 0usize } else { scan_start as usize };
+            let scan_stop_cand = if scan_stop == u16::MAX { 0usize } else { scan_stop as usize };
+
+            let mut candidate = Candidate::new(
                 precursor.precursor_idx,
                 i,
                 score,
-                cycle_start_idx,
+                cand_cycle_start,
                 cycle_center_idx,
-                cycle_stop_idx,
+                cand_cycle_stop,
             );
+            candidate.scan_center = scan_center;
+            candidate.scan_start = scan_start_cand;
+            candidate.scan_stop = scan_stop_cand;
 
             candidates.push(candidate);
         }

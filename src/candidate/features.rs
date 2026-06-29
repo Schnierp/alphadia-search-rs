@@ -51,6 +51,10 @@ pub const FEATURE_NAMES: &[&str] = &[
     "mean_reference_frame_cosine",      // mean cosine(XIC profile, library scalar) across fragments
     "top3_reference_frame_cosine",      // mean cosine of the 3 highest-library-intensity fragments
     "library_intensity_dot_product",    // dot(observed_sum, library_intensity) normalised
+    // Mobility (scan-band) features — added with Step 5 scan-aware extraction (2026-06-29)
+    "mobility_observed",        // predicted 1/K0 of the search window centre (proxy for observed)
+    "mobility_fwhm",            // 1/K0 width of the scan band (scan_stop - scan_start in 1/K0)
+    "base_width_mobility",      // same as mobility_fwhm (window width, for Python feature parity)
 ];
 
 #[derive(Debug, Clone)]
@@ -103,6 +107,10 @@ pub struct CandidateFeature {
     pub mean_reference_frame_cosine: f32,
     pub top3_reference_frame_cosine: f32,
     pub library_intensity_dot_product: f32,
+    // Mobility (scan-band) features
+    pub mobility_observed: f32,
+    pub mobility_fwhm: f32,
+    pub base_width_mobility: f32,
 }
 
 impl CandidateFeature {
@@ -155,6 +163,9 @@ impl CandidateFeature {
         mean_reference_frame_cosine: f32,
         top3_reference_frame_cosine: f32,
         library_intensity_dot_product: f32,
+        mobility_observed: f32,
+        mobility_fwhm: f32,
+        base_width_mobility: f32,
     ) -> Self {
         Self {
             precursor_idx,
@@ -204,6 +215,9 @@ impl CandidateFeature {
             mean_reference_frame_cosine,
             top3_reference_frame_cosine,
             library_intensity_dot_product,
+            mobility_observed,
+            mobility_fwhm,
+            base_width_mobility,
         }
     }
 }
@@ -286,6 +300,9 @@ impl CandidateFeatureCollection {
         let mut mean_reference_frame_cosine = Array1::<f32>::zeros(n);
         let mut top3_reference_frame_cosine = Array1::<f32>::zeros(n);
         let mut library_intensity_dot_product = Array1::<f32>::zeros(n);
+        let mut mobility_observed = Array1::<f32>::zeros(n);
+        let mut mobility_fwhm = Array1::<f32>::zeros(n);
+        let mut base_width_mobility = Array1::<f32>::zeros(n);
 
         for (i, feature) in self.features.iter().enumerate() {
             precursor_idxs[i] = feature.precursor_idx as u64;
@@ -335,6 +352,9 @@ impl CandidateFeatureCollection {
             mean_reference_frame_cosine[i] = feature.mean_reference_frame_cosine;
             top3_reference_frame_cosine[i] = feature.top3_reference_frame_cosine;
             library_intensity_dot_product[i] = feature.library_intensity_dot_product;
+            mobility_observed[i] = feature.mobility_observed;
+            mobility_fwhm[i] = feature.mobility_fwhm;
+            base_width_mobility[i] = feature.base_width_mobility;
         }
 
         let dict = PyDict::new(py);
@@ -448,6 +468,9 @@ impl CandidateFeatureCollection {
             "library_intensity_dot_product",
             library_intensity_dot_product.into_pyarray(py),
         )?;
+        dict.set_item("mobility_observed", mobility_observed.into_pyarray(py))?;
+        dict.set_item("mobility_fwhm", mobility_fwhm.into_pyarray(py))?;
+        dict.set_item("base_width_mobility", base_width_mobility.into_pyarray(py))?;
 
         Ok(dict.into())
     }

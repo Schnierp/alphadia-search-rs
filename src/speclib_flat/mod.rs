@@ -25,6 +25,10 @@ pub struct SpecLibFlat {
     /// It's left to the caller if these are precursor_rt_library or precursor_rt_calibrated values, depending on optimization and calibration
     precursor_rt: Vec<f32>,
 
+    /// Predicted or calibrated 1/K0 ion mobility values, sorted according to precursor_idx order.
+    /// Zero for non-timsTOF instruments.
+    precursor_mobility: Vec<f32>,
+
     /// Number of amino acids in the precursor sequence, sorted according to precursor_idx order
     precursor_naa: Vec<u8>,
 
@@ -79,6 +83,7 @@ impl SpecLibFlat {
             precursor_mz: Vec::new(),
             precursor_rt_library: Vec::new(),
             precursor_rt: Vec::new(),
+            precursor_mobility: Vec::new(),
             precursor_naa: Vec::new(),
             flat_frag_start_idx: Vec::new(),
             flat_frag_stop_idx: Vec::new(),
@@ -115,6 +120,7 @@ impl SpecLibFlat {
         fragment_number: PyReadonlyArray1<'_, u8>,
         fragment_position: PyReadonlyArray1<'_, u8>,
         fragment_type: PyReadonlyArray1<'_, u8>,
+        precursor_mobility: PyReadonlyArray1<'_, f32>,
     ) -> Self {
         // Convert arrays to vectors
         let precursor_idx_vec = precursor_idx.as_array().to_vec();
@@ -122,6 +128,7 @@ impl SpecLibFlat {
         let precursor_mz_vec = precursor_mz.as_array().to_vec();
         let precursor_rt_library_vec = precursor_rt_library.as_array().to_vec();
         let precursor_rt_vec = precursor_rt.as_array().to_vec();
+        let precursor_mobility_vec = precursor_mobility.as_array().to_vec();
         let precursor_naa_vec = precursor_naa.as_array().to_vec();
         let flat_frag_start_idx_vec = flat_frag_start_idx.as_array().to_vec();
         let flat_frag_stop_idx_vec = flat_frag_stop_idx.as_array().to_vec();
@@ -154,6 +161,7 @@ impl SpecLibFlat {
             .map(|&i| precursor_rt_library_vec[i])
             .collect();
         let sorted_precursor_rt: Vec<f32> = indices.iter().map(|&i| precursor_rt_vec[i]).collect();
+        let sorted_precursor_mobility: Vec<f32> = indices.iter().map(|&i| precursor_mobility_vec[i]).collect();
         let sorted_precursor_naa: Vec<u8> = indices.iter().map(|&i| precursor_naa_vec[i]).collect();
         let sorted_flat_frag_start_idx: Vec<usize> = indices
             .iter()
@@ -171,6 +179,7 @@ impl SpecLibFlat {
             precursor_mz: sorted_precursor_mz,
             precursor_rt_library: sorted_precursor_rt_library,
             precursor_rt: sorted_precursor_rt,
+            precursor_mobility: sorted_precursor_mobility,
             precursor_naa: sorted_precursor_naa,
             flat_frag_start_idx: sorted_flat_frag_start_idx,
             flat_frag_stop_idx: sorted_flat_frag_stop_idx,
@@ -352,6 +361,7 @@ impl SpecLibFlat {
         let precursor_mz_library = self.precursor_mz_library[index];
         let precursor_rt = self.precursor_rt[index];
         let precursor_rt_library = self.precursor_rt_library[index];
+        let precursor_mobility = self.precursor_mobility.get(index).copied().unwrap_or(0.0);
         let precursor_naa = self.precursor_naa[index];
         let start_idx = self.flat_frag_start_idx[index];
         let stop_idx = self.flat_frag_stop_idx[index];
@@ -372,6 +382,7 @@ impl SpecLibFlat {
             mz_library: precursor_mz_library,
             rt: precursor_rt,
             rt_library: precursor_rt_library,
+            mobility: precursor_mobility,
             naa: precursor_naa,
             fragment_mz,
             fragment_mz_library,
@@ -397,6 +408,7 @@ impl SpecLibFlat {
         let precursor_mz_library = self.precursor_mz_library[index];
         let precursor_rt = self.precursor_rt[index];
         let precursor_rt_library = self.precursor_rt_library[index];
+        let precursor_mobility = self.precursor_mobility.get(index).copied().unwrap_or(0.0);
         let precursor_naa = self.precursor_naa[index];
         let start_idx = self.flat_frag_start_idx[index];
         let stop_idx = self.flat_frag_stop_idx[index];
@@ -442,6 +454,7 @@ impl SpecLibFlat {
             mz_library: precursor_mz_library,
             rt: precursor_rt,
             rt_library: precursor_rt_library,
+            mobility: precursor_mobility,
             naa: precursor_naa,
             fragment_mz,
             fragment_mz_library,

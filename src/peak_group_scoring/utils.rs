@@ -510,7 +510,52 @@ pub fn calculate_reference_frame_cosines(
     (mean_cosine, top3_cosine)
 }
 
-/// Calculate Full Width at Half Maximum (FWHM) for retention time from an XIC profile
+/// Calculate the observed mobility (1/K0) from a scan window.
+///
+/// Returns the midpoint of the search window in 1/K0 units as a proxy for
+/// the observed mobility.  For the single-scan-band implementation the
+/// intensity-weighted centroid is not available (intensities are summed across
+/// scans), so we use the band centre.
+///
+/// `scan_start` and `scan_stop` are indices into `mobility_values`.
+/// Returns `0.0` when `mobility_values` is empty or the scan window is the
+/// "all scans" sentinel (`scan_stop == 0`).
+pub fn calculate_mobility_observed(
+    mobility_values: &[f32],
+    scan_start: usize,
+    scan_stop: usize,
+) -> f32 {
+    if mobility_values.is_empty() || scan_stop == 0 || scan_start >= mobility_values.len() {
+        return 0.0;
+    }
+    // mobility_values is in descending order; midpoint scan index:
+    let mid = (scan_start + scan_stop.min(mobility_values.len()).saturating_sub(1)) / 2;
+    mobility_values.get(mid).copied().unwrap_or(0.0)
+}
+
+/// Calculate the width of the scan band in 1/K0 units.
+///
+/// `mobility_values` is in **descending** order so `[scan_start]` is the
+/// **higher** mobility and `[scan_stop-1]` is the **lower** mobility.
+/// The width is therefore `mobility_values[scan_start] - mobility_values[scan_stop-1]`.
+///
+/// Returns `0.0` for non-mobility instruments or when the window is empty.
+pub fn calculate_mobility_fwhm(
+    mobility_values: &[f32],
+    scan_start: usize,
+    scan_stop: usize,
+) -> f32 {
+    if mobility_values.is_empty() || scan_stop == 0 || scan_start >= scan_stop {
+        return 0.0;
+    }
+    let hi_idx = scan_start.min(mobility_values.len().saturating_sub(1));
+    let lo_idx = scan_stop.saturating_sub(1).min(mobility_values.len().saturating_sub(1));
+    if hi_idx >= lo_idx {
+        (mobility_values[hi_idx] - mobility_values[lo_idx]).abs()
+    } else {
+        0.0
+    }
+}
 ///
 /// Finds the maximum peak in the XIC slice and calculates the FWHM by finding points
 /// where the intensity is half of the maximum. The slice should be centered at the maximum

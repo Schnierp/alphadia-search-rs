@@ -18,6 +18,16 @@ pub struct SelectionParameters {
     pub candidate_count: usize,
     #[pyo3(get)]
     pub top_k_fragments: usize,
+    /// Ion mobility tolerance in 1/K0 units used to compute the scan band for
+    /// each precursor.  The search window is
+    /// `[predicted_1k0 - scan_tolerance, predicted_1k0 + scan_tolerance)`.
+    ///
+    /// Set to 0.0 to disable scan-band filtering (all scans accepted), which
+    /// is the correct behaviour for non-timsTOF data.  The default (0.05) is a
+    /// safe starting value for timsTOF diaPASEF; calibration will narrow it
+    /// once `mobility_error` converges.
+    #[pyo3(get)]
+    pub scan_tolerance: f32,
 }
 
 #[pymethods]
@@ -39,6 +49,8 @@ impl SelectionParameters {
             candidate_count: 3,
             // maximum number of fragments to use for selecting precursors from a DIAData object.
             top_k_fragments: 12,
+            // default mobility tolerance (1/K0 units); 0.0 disables scan-band filtering.
+            scan_tolerance: 0.05,
         }
     }
 
@@ -63,6 +75,9 @@ impl SelectionParameters {
         }
         if let Some(value) = config.get_item("top_k_fragments")? {
             self.top_k_fragments = value.extract::<usize>()?;
+        }
+        if let Some(value) = config.get_item("scan_tolerance")? {
+            self.scan_tolerance = value.extract::<f32>()?;
         }
         Ok(())
     }

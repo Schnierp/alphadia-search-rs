@@ -4,6 +4,9 @@ pub struct Precursor {
     pub mz_library: f32,
     pub rt: f32,
     pub rt_library: f32,
+    /// Predicted or calibrated 1/K0 ion mobility value.  Zero for
+    /// non-timsTOF instruments.
+    pub mobility: f32,
     pub naa: u8,
     pub fragment_mz: Vec<f32>,
     pub fragment_mz_library: Vec<f32>,

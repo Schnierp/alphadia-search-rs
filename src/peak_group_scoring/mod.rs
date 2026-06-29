@@ -11,6 +11,7 @@ use crate::dia_data::DIAData;
 use crate::peak_group_scoring::utils::{
     calculate_correlation_safe, calculate_dot_product, calculate_fwhm_rt, calculate_hyperscore,
     calculate_hyperscore_inverse_mass_error, calculate_longest_ion_series,
+    calculate_mobility_fwhm, calculate_mobility_observed,
     calculate_reference_frame_cosines, correlation_axis_0, filter_non_zero, intensity_ion_series,
     median_axis_0, normalize_profiles,
 };
@@ -117,12 +118,23 @@ impl PeakGroupScoring {
         let cycle_stop_idx = candidate.cycle_stop;
         let mass_tolerance = self.params.mass_tolerance;
 
-        // Create dense XIC and m/z observation using the filtered precursor fragments
-        let dense_xic_mz_obs = DenseXICMZObservation::new(
+        // Create dense XIC and m/z observation using the filtered precursor fragments,
+        // restricted to the mobility band stored in the candidate (from PeakGroupSelection).
+        // scan_stop == 0 means the candidate was created without scan-band info
+        // (e.g. non-timsTOF data or legacy code paths) — fall back to all scans.
+        let (scan_start, scan_stop) = if candidate.scan_stop == 0 {
+            (0u16, u16::MAX)
+        } else {
+            (candidate.scan_start as u16, candidate.scan_stop as u16)
+        };
+
+        let dense_xic_mz_obs = DenseXICMZObservation::new_with_scan_band(
             dia_data,
             precursor.mz,
             cycle_start_idx,
             cycle_stop_idx,
+            scan_start,
+            scan_stop,
             mass_tolerance,
             &precursor.fragment_mz,
         );
@@ -335,6 +347,22 @@ impl PeakGroupScoring {
             dot / (norm_obs * norm_lib + 1e-4)
         };
 
+        // ── Mobility (scan-band) features ────────────────────────────────────
+        // Computed from the scan window stored in the candidate.
+        // scan_stop == 0 means no scan-band filtering (non-timsTOF or legacy).
+        let mob_values = dia_data.mobility_values();
+        let mobility_observed = calculate_mobility_observed(
+            mob_values,
+            candidate.scan_start,
+            candidate.scan_stop,
+        );
+        let mobility_fwhm = calculate_mobility_fwhm(
+            mob_values,
+            candidate.scan_start,
+            candidate.scan_stop,
+        );
+        let base_width_mobility = mobility_fwhm; // same value for single-band implementation
+
         // Create and return candidate feature
         Some(CandidateFeature::new(
             candidate.precursor_idx,
@@ -384,6 +412,9 @@ impl PeakGroupScoring {
             mean_reference_frame_cosine,
             top3_reference_frame_cosine,
             library_intensity_dot_product,
+            mobility_observed,
+            mobility_fwhm,
+            base_width_mobility,
         ))
     }
 }

@@ -22,10 +22,9 @@ pub struct DenseXICObservation {
 }
 
 impl DenseXICObservation {
-    /// Create a new DenseXICObservation from DIA data and parameters
+    /// Create a new DenseXICObservation from DIA data and parameters.
     ///
-    /// This constructor pattern allows for zero-cost abstractions and full
-    /// compiler optimization through monomorphization.
+    /// Accumulates intensity across ALL scans (no mobility filtering).
     #[inline]
     pub fn new<T: DIADataTrait>(
         dia_data: &T,
@@ -35,6 +34,34 @@ impl DenseXICObservation {
         mass_tolerance: f32,
         fragment_mz: &[f32], // Use slice for better performance
     ) -> Self {
+        Self::new_with_scan_band(
+            dia_data,
+            precursor_mz,
+            cycle_start_idx,
+            cycle_stop_idx,
+            0,
+            u16::MAX,
+            mass_tolerance,
+            fragment_mz,
+        )
+    }
+
+    /// Create a new DenseXICObservation restricted to a mobility scan band.
+    ///
+    /// Only peaks with `scan_index ∈ [scan_start, scan_stop)` are accumulated.
+    /// Pass `scan_start=0, scan_stop=u16::MAX` to accept all scans (equivalent
+    /// to [`DenseXICObservation::new`]).
+    #[inline]
+    pub fn new_with_scan_band<T: DIADataTrait>(
+        dia_data: &T,
+        precursor_mz: f32,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        scan_start: u16,
+        scan_stop: u16,
+        mass_tolerance: f32,
+        fragment_mz: &[f32],
+    ) -> Self {
         let mut dense_xic = Array2::zeros((fragment_mz.len(), cycle_stop_idx - cycle_start_idx));
 
         let valid_obs_idxs = dia_data.get_valid_observations(precursor_mz);
@@ -43,11 +70,13 @@ impl DenseXICObservation {
             let obs = &dia_data.quadrupole_observations()[obs_idx];
 
             for (f_idx, &f_mz) in fragment_mz.iter().enumerate() {
-                obs.fill_xic_slice(
+                obs.fill_xic_slice_for_scan_band(
                     dia_data.mz_index(),
                     &mut dense_xic.row_mut(f_idx),
                     cycle_start_idx,
                     cycle_stop_idx,
+                    scan_start,
+                    scan_stop,
                     mass_tolerance,
                     f_mz,
                 );
@@ -89,10 +118,7 @@ pub struct DenseXICMZObservation {
 }
 
 impl DenseXICMZObservation {
-    /// Create a new DenseXICMZObservation from DIA data and parameters
-    ///
-    /// This constructor pattern allows for zero-cost abstractions and full
-    /// compiler optimization through monomorphization.
+    /// Create a new DenseXICMZObservation accumulating all scans.
     #[inline]
     #[allow(dead_code)]
     pub fn new<T: DIADataTrait>(
@@ -101,7 +127,33 @@ impl DenseXICMZObservation {
         cycle_start_idx: usize,
         cycle_stop_idx: usize,
         mass_tolerance: f32,
-        fragment_mz: &[f32], // Use slice for better performance
+        fragment_mz: &[f32],
+    ) -> Self {
+        Self::new_with_scan_band(
+            dia_data,
+            precursor_mz,
+            cycle_start_idx,
+            cycle_stop_idx,
+            0,
+            u16::MAX,
+            mass_tolerance,
+            fragment_mz,
+        )
+    }
+
+    /// Create a new DenseXICMZObservation restricted to a mobility scan band.
+    ///
+    /// Only peaks with `scan_index ∈ [scan_start, scan_stop)` are accumulated.
+    #[inline]
+    pub fn new_with_scan_band<T: DIADataTrait>(
+        dia_data: &T,
+        precursor_mz: f32,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        scan_start: u16,
+        scan_stop: u16,
+        mass_tolerance: f32,
+        fragment_mz: &[f32],
     ) -> Self {
         let n_fragments = fragment_mz.len();
         let n_cycles = cycle_stop_idx - cycle_start_idx;
@@ -114,12 +166,14 @@ impl DenseXICMZObservation {
             let obs = &dia_data.quadrupole_observations()[obs_idx];
 
             for (f_idx, &f_mz) in fragment_mz.iter().enumerate() {
-                obs.fill_xic_and_mz_slice(
+                obs.fill_xic_and_mz_slice_for_scan_band(
                     dia_data.mz_index(),
                     &mut dense_xic.row_mut(f_idx),
                     &mut dense_mz.row_mut(f_idx),
                     cycle_start_idx,
                     cycle_stop_idx,
+                    scan_start,
+                    scan_stop,
                     mass_tolerance,
                     f_mz,
                 );

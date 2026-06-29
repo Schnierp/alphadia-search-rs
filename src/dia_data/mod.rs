@@ -325,6 +325,10 @@ impl crate::traits::DIADataTrait for DIAData {
     fn memory_footprint_bytes(&self) -> usize {
         self.memory_footprint_bytes()
     }
+
+    fn mobility_values(&self) -> &[f32] {
+        self.mobility_values.as_slice().unwrap_or(&[])
+    }
 }
 
 #[cfg(test)]
