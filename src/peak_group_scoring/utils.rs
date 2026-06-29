@@ -436,6 +436,80 @@ pub fn calculate_dot_product(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b.iter()).map(|(&x, &y)| x * y).sum()
 }
 
+/// Cosine similarity between two equal-length slices.
+///
+/// Equivalent to Python's `cosine_similarity_a1` in `features_utils.py`:
+///   dot(a, b) / (norm(a) * norm(b) + 1e-4)
+///
+/// Returns 0.0 for zero-length inputs or zero-norm vectors.
+pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
+    if a.len() != b.len() || a.is_empty() {
+        return 0.0;
+    }
+    let dot: f32 = a.iter().zip(b.iter()).map(|(&x, &y)| x * y).sum();
+    let norm_a: f32 = a.iter().map(|&x| x * x).sum::<f32>().sqrt();
+    let norm_b: f32 = b.iter().map(|&x| x * x).sum::<f32>().sqrt();
+    dot / (norm_a * norm_b + 1e-4)
+}
+
+/// Calculate reference-spectrum cosine features from the dense XIC.
+///
+/// For each fragment, the "reference" is the library intensity scalar —
+/// a flat profile of height `lib_intensity[i]` across all cycles.  The
+/// cosine between this reference and the observed XIC profile of the same
+/// fragment reduces to:
+///
+///   cosine_i = lib_intensity[i] * xic_sum_i /
+///              (lib_intensity[i] * norm(xic_row_i) + 1e-4)
+///            = xic_sum_i / (norm(xic_row_i) + 1e-4 / lib_intensity[i])
+///
+/// In practice we just use the per-fragment `cosine_similarity(repeated_lib, xic_row)`
+/// which is equivalent and matches the Python implementation.
+///
+/// Returns `(mean_cosine, top3_cosine)` where `top3_cosine` is the average
+/// cosine of the 3 fragments with the highest library intensity.
+pub fn calculate_reference_frame_cosines(
+    dense_xic: &Array2<f32>,
+    lib_intensity: &[f32],
+) -> (f32, f32) {
+    let n_frags = dense_xic.nrows();
+    if n_frags == 0 || lib_intensity.len() != n_frags {
+        return (0.0, 0.0);
+    }
+
+    let n_cycles = dense_xic.ncols();
+
+    let mut cosines = Vec::with_capacity(n_frags);
+    for f in 0..n_frags {
+        let xic_row: Vec<f32> = dense_xic.row(f).to_vec();
+        // Reference = library intensity broadcast as a flat profile
+        let reference: Vec<f32> = vec![lib_intensity[f]; n_cycles];
+        cosines.push(cosine_similarity(&reference, &xic_row));
+    }
+
+    let mean_cosine = if !cosines.is_empty() {
+        cosines.iter().sum::<f32>() / cosines.len() as f32
+    } else {
+        0.0
+    };
+
+    // top-3 by library intensity
+    let mut ranked: Vec<usize> = (0..n_frags).collect();
+    ranked.sort_unstable_by(|&a, &b| {
+        lib_intensity[b]
+            .partial_cmp(&lib_intensity[a])
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let top3: Vec<f32> = ranked.iter().take(3).map(|&i| cosines[i]).collect();
+    let top3_cosine = if !top3.is_empty() {
+        top3.iter().sum::<f32>() / top3.len() as f32
+    } else {
+        0.0
+    };
+
+    (mean_cosine, top3_cosine)
+}
+
 /// Calculate Full Width at Half Maximum (FWHM) for retention time from an XIC profile
 ///
 /// Finds the maximum peak in the XIC slice and calculates the FWHM by finding points

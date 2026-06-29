@@ -45,6 +45,12 @@ pub const FEATURE_NAMES: &[&str] = &[
     "num_profiles_filtered",
     "num_over_0_top6_idf",
     "num_over_50_top6_idf",
+    // Reference-spectrum features (ported from Python scorer 2026-06-28)
+    // These are the highest-discriminating features in the Python path.
+    "reference_intensity_correlation",  // Pearson r: observed fragment intensities vs library
+    "mean_reference_frame_cosine",      // mean cosine(XIC profile, library scalar) across fragments
+    "top3_reference_frame_cosine",      // mean cosine of the 3 highest-library-intensity fragments
+    "library_intensity_dot_product",    // dot(observed_sum, library_intensity) normalised
 ];
 
 #[derive(Debug, Clone)]
@@ -92,6 +98,11 @@ pub struct CandidateFeature {
     pub num_profiles_filtered: f32,
     pub num_over_0_top6_idf: f32,
     pub num_over_50_top6_idf: f32,
+    // Reference-spectrum features
+    pub reference_intensity_correlation: f32,
+    pub mean_reference_frame_cosine: f32,
+    pub top3_reference_frame_cosine: f32,
+    pub library_intensity_dot_product: f32,
 }
 
 impl CandidateFeature {
@@ -140,6 +151,10 @@ impl CandidateFeature {
         num_profiles_filtered: f32,
         num_over_0_top6_idf: f32,
         num_over_50_top6_idf: f32,
+        reference_intensity_correlation: f32,
+        mean_reference_frame_cosine: f32,
+        top3_reference_frame_cosine: f32,
+        library_intensity_dot_product: f32,
     ) -> Self {
         Self {
             precursor_idx,
@@ -185,6 +200,10 @@ impl CandidateFeature {
             num_profiles_filtered,
             num_over_0_top6_idf,
             num_over_50_top6_idf,
+            reference_intensity_correlation,
+            mean_reference_frame_cosine,
+            top3_reference_frame_cosine,
+            library_intensity_dot_product,
         }
     }
 }
@@ -263,6 +282,10 @@ impl CandidateFeatureCollection {
         let mut num_profiles_filtered = Array1::<f32>::zeros(n);
         let mut num_over_0_top6_idf = Array1::<f32>::zeros(n);
         let mut num_over_50_top6_idf = Array1::<f32>::zeros(n);
+        let mut reference_intensity_correlation = Array1::<f32>::zeros(n);
+        let mut mean_reference_frame_cosine = Array1::<f32>::zeros(n);
+        let mut top3_reference_frame_cosine = Array1::<f32>::zeros(n);
+        let mut library_intensity_dot_product = Array1::<f32>::zeros(n);
 
         for (i, feature) in self.features.iter().enumerate() {
             precursor_idxs[i] = feature.precursor_idx as u64;
@@ -308,6 +331,10 @@ impl CandidateFeatureCollection {
             num_profiles_filtered[i] = feature.num_profiles_filtered;
             num_over_0_top6_idf[i] = feature.num_over_0_top6_idf;
             num_over_50_top6_idf[i] = feature.num_over_50_top6_idf;
+            reference_intensity_correlation[i] = feature.reference_intensity_correlation;
+            mean_reference_frame_cosine[i] = feature.mean_reference_frame_cosine;
+            top3_reference_frame_cosine[i] = feature.top3_reference_frame_cosine;
+            library_intensity_dot_product[i] = feature.library_intensity_dot_product;
         }
 
         let dict = PyDict::new(py);
@@ -404,6 +431,22 @@ impl CandidateFeatureCollection {
         dict.set_item(
             "num_over_50_top6_idf",
             num_over_50_top6_idf.into_pyarray(py),
+        )?;
+        dict.set_item(
+            "reference_intensity_correlation",
+            reference_intensity_correlation.into_pyarray(py),
+        )?;
+        dict.set_item(
+            "mean_reference_frame_cosine",
+            mean_reference_frame_cosine.into_pyarray(py),
+        )?;
+        dict.set_item(
+            "top3_reference_frame_cosine",
+            top3_reference_frame_cosine.into_pyarray(py),
+        )?;
+        dict.set_item(
+            "library_intensity_dot_product",
+            library_intensity_dot_product.into_pyarray(py),
         )?;
 
         Ok(dict.into())

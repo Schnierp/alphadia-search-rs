@@ -10,8 +10,9 @@ use crate::dense_xic_observation::DenseXICMZObservation;
 use crate::dia_data::DIAData;
 use crate::peak_group_scoring::utils::{
     calculate_correlation_safe, calculate_dot_product, calculate_fwhm_rt, calculate_hyperscore,
-    calculate_hyperscore_inverse_mass_error, calculate_longest_ion_series, correlation_axis_0,
-    filter_non_zero, intensity_ion_series, median_axis_0, normalize_profiles,
+    calculate_hyperscore_inverse_mass_error, calculate_longest_ion_series,
+    calculate_reference_frame_cosines, correlation_axis_0, filter_non_zero, intensity_ion_series,
+    median_axis_0, normalize_profiles,
 };
 use crate::precursor::Precursor;
 use crate::traits::DIADataTrait;
@@ -292,6 +293,48 @@ impl PeakGroupScoring {
         let num_over_0_top6_idf = count_values_above(&correlations, 0.0, Some(&mask_top6_idf));
         let num_over_50_top6_idf = count_values_above(&correlations, 0.50, Some(&mask_top6_idf));
 
+        // ── Reference-spectrum features ──────────────────────────────────────
+        // Port of Python's reference_features(): compare each fragment's observed
+        // XIC profile against the library intensity, and compute overall
+        // observed-vs-library intensity correlation.
+        //
+        // reference_intensity_correlation: Pearson r between per-fragment summed
+        //   observed intensities and library intensities.
+        // mean/top3_reference_frame_cosine: cosine similarity between each
+        //   fragment's XIC profile and its library-intensity reference broadcast.
+        let reference_intensity_correlation = {
+            let obs_sums: Vec<f32> = (0..dense_xic_mz_obs.dense_xic.nrows())
+                .map(|f| dense_xic_mz_obs.dense_xic.row(f).sum())
+                .collect();
+            calculate_correlation_safe(&obs_sums, &precursor.fragment_intensity)
+        };
+
+        let (mean_reference_frame_cosine, top3_reference_frame_cosine) =
+            calculate_reference_frame_cosines(
+                &dense_xic_mz_obs.dense_xic,
+                &precursor.fragment_intensity,
+            );
+
+        // Normalised dot product: dot(obs_sum, lib_intensity) / (norm(lib) * norm(obs) + 1e-4)
+        let library_intensity_dot_product = {
+            let obs_sums: Vec<f32> = (0..dense_xic_mz_obs.dense_xic.nrows())
+                .map(|f| dense_xic_mz_obs.dense_xic.row(f).sum())
+                .collect();
+            let dot: f32 = obs_sums
+                .iter()
+                .zip(precursor.fragment_intensity.iter())
+                .map(|(&o, &l)| o * l)
+                .sum();
+            let norm_obs: f32 = obs_sums.iter().map(|&x| x * x).sum::<f32>().sqrt();
+            let norm_lib: f32 = precursor
+                .fragment_intensity
+                .iter()
+                .map(|&x| x * x)
+                .sum::<f32>()
+                .sqrt();
+            dot / (norm_obs * norm_lib + 1e-4)
+        };
+
         // Create and return candidate feature
         Some(CandidateFeature::new(
             candidate.precursor_idx,
@@ -337,6 +380,10 @@ impl PeakGroupScoring {
             num_profiles_filtered as f32,
             num_over_0_top6_idf as f32,
             num_over_50_top6_idf as f32,
+            reference_intensity_correlation,
+            mean_reference_frame_cosine,
+            top3_reference_frame_cosine,
+            library_intensity_dot_product,
         ))
     }
 }
