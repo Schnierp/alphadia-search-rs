@@ -550,7 +550,10 @@ pub fn calculate_mobility_fwhm(
     }
     let hi_idx = scan_start.min(mobility_values.len().saturating_sub(1));
     let lo_idx = scan_stop.saturating_sub(1).min(mobility_values.len().saturating_sub(1));
-    if hi_idx >= lo_idx {
+    // mobility_values is DESCENDING: [hi_idx] is the high-mobility end (large 1/K0),
+    // [lo_idx] is the low-mobility end (small 1/K0).  hi_idx <= lo_idx is the normal
+    // case for a valid band (scan_start < scan_stop).
+    if hi_idx <= lo_idx {
         (mobility_values[hi_idx] - mobility_values[lo_idx]).abs()
     } else {
         0.0
