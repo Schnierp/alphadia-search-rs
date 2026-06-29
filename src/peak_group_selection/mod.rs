@@ -239,15 +239,18 @@ impl PeakGroupSelection {
                 dia_data.rt_index().len(),
             );
 
-            // Compute representative scan center (midpoint of band).
-            // u16::MAX sentinel means "all scans" — use 0 as placeholder.
+            // Propagate sentinel (0, u16::MAX) unchanged so the scorer can detect
+            // "no mobility filtering" and fall back to accepting all scans.
+            // DO NOT zero out scan_stop when the sentinel fires — scan_stop=0
+            // would cause fill_xic_slice_for_scan_band to reject every peak
+            // (condition: scan >= scan_stop=0 is always true for u16 values).
+            let scan_start_cand = scan_start as usize;
+            let scan_stop_cand = scan_stop as usize;
             let scan_center = if scan_stop == u16::MAX {
-                0usize
+                0usize  // placeholder; scorer re-detects sentinel
             } else {
-                (scan_start as usize + scan_stop as usize) / 2
+                (scan_start_cand + scan_stop_cand) / 2
             };
-            let scan_start_cand = if scan_stop == u16::MAX { 0usize } else { scan_start as usize };
-            let scan_stop_cand = if scan_stop == u16::MAX { 0usize } else { scan_stop as usize };
 
             let mut candidate = Candidate::new(
                 precursor.precursor_idx,
