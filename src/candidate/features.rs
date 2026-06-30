@@ -78,6 +78,17 @@ pub const FEATURE_NAMES: &[&str] = &[
     // Scan (mobility) correlation features — Phase 3 (2026-06-29)
     "fragment_scan_correlation",     // mean Pearson r of fragment scan profiles vs median template
     "template_scan_correlation",     // same as fragment for timsTOF (all scans see all fragments)
+    // Height, intensity fraction, mass error, and observation features (Python parity)
+    "height_correlation",            // Pearson r: library intensities vs observed peak heights
+    "height_fraction",               // max(heights) / sum(heights)
+    "height_fraction_weighted",      // dot(heights, lib_int) / sum(heights)
+    "intensity_fraction",            // max(sum_int) / total_intensity
+    "intensity_fraction_weighted",   // dot(sum_int, lib_int) / total_intensity
+    "mean_ms2_mass_error",           // mean ppm mass error across all fragments
+    "top_3_ms2_mass_error",          // mean ppm mass error of top-3 intensity fragments
+    "cycle_fwhm",                    // FWHM of median XIC profile in cycles
+    "n_observations",                // count of fragments with sum(XIC) > 0
+    "mean_observation_score",        // mean(correlation * library_intensity) across fragments
 ];
 
 #[derive(Debug, Clone)]
@@ -157,6 +168,17 @@ pub struct CandidateFeature {
     // Scan (mobility) correlation features
     pub fragment_scan_correlation: f32,
     pub template_scan_correlation: f32,
+    // Height, intensity fraction, mass error, and observation features
+    pub height_correlation: f32,
+    pub height_fraction: f32,
+    pub height_fraction_weighted: f32,
+    pub intensity_fraction: f32,
+    pub intensity_fraction_weighted: f32,
+    pub mean_ms2_mass_error: f32,
+    pub top_3_ms2_mass_error: f32,
+    pub cycle_fwhm: f32,
+    pub n_observations: f32,
+    pub mean_observation_score: f32,
 }
 
 impl CandidateFeature {
@@ -232,6 +254,16 @@ impl CandidateFeature {
         weighted_mass_deviation: f32,
         fragment_scan_correlation: f32,
         template_scan_correlation: f32,
+        height_correlation: f32,
+        height_fraction: f32,
+        height_fraction_weighted: f32,
+        intensity_fraction: f32,
+        intensity_fraction_weighted: f32,
+        mean_ms2_mass_error: f32,
+        top_3_ms2_mass_error: f32,
+        cycle_fwhm: f32,
+        n_observations: f32,
+        mean_observation_score: f32,
     ) -> Self {
         Self {
             precursor_idx,
@@ -304,6 +336,16 @@ impl CandidateFeature {
             weighted_mass_deviation,
             fragment_scan_correlation,
             template_scan_correlation,
+            height_correlation,
+            height_fraction,
+            height_fraction_weighted,
+            intensity_fraction,
+            intensity_fraction_weighted,
+            mean_ms2_mass_error,
+            top_3_ms2_mass_error,
+            cycle_fwhm,
+            n_observations,
+            mean_observation_score,
         }
     }
 }
@@ -409,6 +451,16 @@ impl CandidateFeatureCollection {
         let mut weighted_mass_deviation = Array1::<f32>::zeros(n);
         let mut fragment_scan_correlation = Array1::<f32>::zeros(n);
         let mut template_scan_correlation = Array1::<f32>::zeros(n);
+        let mut height_correlation = Array1::<f32>::zeros(n);
+        let mut height_fraction = Array1::<f32>::zeros(n);
+        let mut height_fraction_weighted = Array1::<f32>::zeros(n);
+        let mut intensity_fraction = Array1::<f32>::zeros(n);
+        let mut intensity_fraction_weighted = Array1::<f32>::zeros(n);
+        let mut mean_ms2_mass_error = Array1::<f32>::zeros(n);
+        let mut top_3_ms2_mass_error = Array1::<f32>::zeros(n);
+        let mut cycle_fwhm = Array1::<f32>::zeros(n);
+        let mut n_observations = Array1::<f32>::zeros(n);
+        let mut mean_observation_score = Array1::<f32>::zeros(n);
 
         for (i, feature) in self.features.iter().enumerate() {
             precursor_idxs[i] = feature.precursor_idx as u64;
@@ -481,6 +533,16 @@ impl CandidateFeatureCollection {
             weighted_mass_deviation[i] = feature.weighted_mass_deviation;
             fragment_scan_correlation[i] = feature.fragment_scan_correlation;
             template_scan_correlation[i] = feature.template_scan_correlation;
+            height_correlation[i] = feature.height_correlation;
+            height_fraction[i] = feature.height_fraction;
+            height_fraction_weighted[i] = feature.height_fraction_weighted;
+            intensity_fraction[i] = feature.intensity_fraction;
+            intensity_fraction_weighted[i] = feature.intensity_fraction_weighted;
+            mean_ms2_mass_error[i] = feature.mean_ms2_mass_error;
+            top_3_ms2_mass_error[i] = feature.top_3_ms2_mass_error;
+            cycle_fwhm[i] = feature.cycle_fwhm;
+            n_observations[i] = feature.n_observations;
+            mean_observation_score[i] = feature.mean_observation_score;
         }
 
         let dict = PyDict::new(py);
@@ -643,6 +705,31 @@ impl CandidateFeatureCollection {
         dict.set_item(
             "template_scan_correlation",
             template_scan_correlation.into_pyarray(py),
+        )?;
+        dict.set_item(
+            "height_correlation",
+            height_correlation.into_pyarray(py),
+        )?;
+        dict.set_item("height_fraction", height_fraction.into_pyarray(py))?;
+        dict.set_item(
+            "height_fraction_weighted",
+            height_fraction_weighted.into_pyarray(py),
+        )?;
+        dict.set_item("intensity_fraction", intensity_fraction.into_pyarray(py))?;
+        dict.set_item(
+            "intensity_fraction_weighted",
+            intensity_fraction_weighted.into_pyarray(py),
+        )?;
+        dict.set_item("mean_ms2_mass_error", mean_ms2_mass_error.into_pyarray(py))?;
+        dict.set_item(
+            "top_3_ms2_mass_error",
+            top_3_ms2_mass_error.into_pyarray(py),
+        )?;
+        dict.set_item("cycle_fwhm", cycle_fwhm.into_pyarray(py))?;
+        dict.set_item("n_observations", n_observations.into_pyarray(py))?;
+        dict.set_item(
+            "mean_observation_score",
+            mean_observation_score.into_pyarray(py),
         )?;
 
         Ok(dict.into())

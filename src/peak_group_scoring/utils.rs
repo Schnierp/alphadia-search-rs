@@ -903,3 +903,84 @@ pub fn compute_ms1_features(
         mass_dev,
     )
 }
+
+/// FWHM in cycles: count cycles where median_profile > 0.5 * max.
+///
+/// Returns the count as f32 (integer-like). Returns 0.0 for empty or all-zero profiles.
+pub fn calculate_cycle_fwhm(median_profile: &[f32]) -> f32 {
+    if median_profile.is_empty() {
+        return 0.0;
+    }
+    let max_val = median_profile.iter().copied().fold(0.0f32, f32::max);
+    if max_val <= 0.0 {
+        return 0.0;
+    }
+    let threshold = 0.5 * max_val;
+    median_profile.iter().filter(|&&v| v > threshold).count() as f32
+}
+
+/// Mean ppm mass error across fragments (or top-k subset by library intensity).
+///
+/// For each fragment, computes the mean ppm error across cycles where observed_mz > 0,
+/// then averages across fragments. When `top_k` is Some(k), only the top-k fragments
+/// by library intensity are considered.
+///
+/// Returns 0.0 when no valid observations exist.
+pub fn calculate_mean_mass_error(
+    dense_mz: &numpy::ndarray::Array2<f32>,
+    fragment_mz_library: &[f32],
+    top_k: Option<usize>,
+    fragment_intensity: &[f32],
+) -> f32 {
+    let n_fragments = dense_mz.nrows();
+    if n_fragments == 0 || fragment_mz_library.is_empty() {
+        return 0.0;
+    }
+
+    // Determine which fragment indices to use
+    let indices: Vec<usize> = if let Some(k) = top_k {
+        // Sort fragment indices by library intensity descending, take top k
+        let mut ranked: Vec<(usize, f32)> = fragment_intensity
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| (i, v))
+            .collect();
+        ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        ranked.iter().take(k).map(|(i, _)| *i).collect()
+    } else {
+        (0..n_fragments).collect()
+    };
+
+    let mut total_error = 0.0f32;
+    let mut n_valid_fragments = 0u32;
+
+    for &frag_idx in &indices {
+        if frag_idx >= n_fragments || frag_idx >= fragment_mz_library.len() {
+            continue;
+        }
+        let lib_mz = fragment_mz_library[frag_idx];
+        if lib_mz <= 0.0 {
+            continue;
+        }
+        let row = dense_mz.row(frag_idx);
+        let mut frag_error_sum = 0.0f32;
+        let mut n_cycles = 0u32;
+        for &obs_mz in row.iter() {
+            if obs_mz > 0.0 {
+                let ppm = (obs_mz - lib_mz) / lib_mz * 1e6;
+                frag_error_sum += ppm;
+                n_cycles += 1;
+            }
+        }
+        if n_cycles > 0 {
+            total_error += frag_error_sum / n_cycles as f32;
+            n_valid_fragments += 1;
+        }
+    }
+
+    if n_valid_fragments > 0 {
+        total_error / n_valid_fragments as f32
+    } else {
+        0.0
+    }
+}

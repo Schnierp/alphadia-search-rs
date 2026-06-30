@@ -10,13 +10,14 @@ use crate::dense_xic_observation::DenseXICMZObservation;
 use crate::dense_xic_observation::DenseScanProfileObservation;
 use crate::dia_data::DIAData;
 use crate::peak_group_scoring::utils::{
-    calculate_correlation_safe, calculate_delta_frame_peak, calculate_dot_product,
-    calculate_fwhm_rt, calculate_hyperscore, calculate_hyperscore_inverse_mass_error,
-    calculate_longest_ion_series, calculate_mobility_fwhm, calculate_mobility_observed,
+    calculate_correlation_safe, calculate_cycle_fwhm, calculate_delta_frame_peak,
+    calculate_dot_product, calculate_fwhm_rt, calculate_hyperscore,
+    calculate_hyperscore_inverse_mass_error, calculate_longest_ion_series,
+    calculate_mean_mass_error, calculate_mobility_fwhm, calculate_mobility_observed,
     calculate_reference_frame_cosines, calculate_scan_correlation, calculate_top_k_correlation,
     calculate_top_k_ion_type_correlation, compute_isotope_mz, compute_ms1_features,
-    correlation_axis_0, filter_non_zero, intensity_ion_series, median_axis_0,
-    normalize_profiles,
+    correlation_axis_0, filter_non_zero, intensity_ion_series, median_axis_0, normalize_profiles,
+    pearson_r,
 };
 use crate::precursor::Precursor;
 use crate::traits::DIADataTrait;
@@ -398,6 +399,99 @@ impl PeakGroupScoring {
             &dia_data.rt_index().rt,
         );
 
+        // ── Height, intensity fraction, mass error, and observation features ─
+        // Peak heights: max intensity per fragment across cycles
+        let heights: Vec<f32> = (0..num_fragments)
+            .map(|i| {
+                dense_xic_mz_obs
+                    .dense_xic
+                    .row(i)
+                    .iter()
+                    .copied()
+                    .fold(0.0f32, f32::max)
+            })
+            .collect();
+        let sum_heights: f32 = heights.iter().sum();
+
+        // height_correlation = pearson_r(library_intensity, heights)
+        let height_correlation = pearson_r(&precursor.fragment_intensity, &heights);
+
+        // height_fraction = max(heights) / sum(heights)
+        let height_fraction = if sum_heights > 0.0 {
+            heights.iter().copied().fold(0.0f32, f32::max) / sum_heights
+        } else {
+            0.0
+        };
+
+        // height_fraction_weighted = dot(heights, lib_int) / sum(heights)
+        let height_fraction_weighted = if sum_heights > 0.0 {
+            heights
+                .iter()
+                .zip(&precursor.fragment_intensity)
+                .map(|(h, l)| h * l)
+                .sum::<f32>()
+                / sum_heights
+        } else {
+            0.0
+        };
+
+        // Summed intensities per fragment (reuse observation_intensities from earlier)
+        let sum_intensities: Vec<f32> = (0..num_fragments)
+            .map(|i| dense_xic_mz_obs.dense_xic.row(i).sum())
+            .collect();
+        let total_intensity: f32 = sum_intensities.iter().sum();
+
+        // intensity_fraction = max(sum_int) / total
+        let intensity_fraction = if total_intensity > 0.0 {
+            sum_intensities.iter().copied().fold(0.0f32, f32::max) / total_intensity
+        } else {
+            0.0
+        };
+
+        // intensity_fraction_weighted = dot(sum_int, lib_int) / total
+        let intensity_fraction_weighted = if total_intensity > 0.0 {
+            sum_intensities
+                .iter()
+                .zip(&precursor.fragment_intensity)
+                .map(|(s, l)| s * l)
+                .sum::<f32>()
+                / total_intensity
+        } else {
+            0.0
+        };
+
+        // Mass errors (all fragments and top-3)
+        let mean_ms2_mass_error = calculate_mean_mass_error(
+            &dense_xic_mz_obs.dense_mz,
+            &precursor.fragment_mz,
+            None,
+            &precursor.fragment_intensity,
+        );
+        let top_3_ms2_mass_error = calculate_mean_mass_error(
+            &dense_xic_mz_obs.dense_mz,
+            &precursor.fragment_mz,
+            Some(3),
+            &precursor.fragment_intensity,
+        );
+
+        // cycle_fwhm: FWHM of median XIC profile measured in cycles
+        let cycle_fwhm = calculate_cycle_fwhm(&median_profile_filtered);
+
+        // n_observations: count of fragments with sum(XIC) > 0
+        let n_observations = sum_intensities.iter().filter(|&&x| x > 0.0).count() as f32;
+
+        // mean_observation_score = mean(correlation * library_intensity) across fragments
+        let mean_observation_score = if !correlations.is_empty() {
+            correlations
+                .iter()
+                .zip(&precursor.fragment_intensity)
+                .map(|(c, l)| c * l)
+                .sum::<f32>()
+                / correlations.len() as f32
+        } else {
+            0.0
+        };
+
         // ── MS1 Envelope Features ────────────────────────────────────────────
         let n_isotopes = precursor.isotope_intensity.len();
         let (
@@ -527,6 +621,16 @@ impl PeakGroupScoring {
             weighted_mass_deviation_ms1,
             fragment_scan_correlation,
             template_scan_correlation,
+            height_correlation,
+            height_fraction,
+            height_fraction_weighted,
+            intensity_fraction,
+            intensity_fraction_weighted,
+            mean_ms2_mass_error,
+            top_3_ms2_mass_error,
+            cycle_fwhm,
+            n_observations,
+            mean_observation_score,
         ))
     }
 }
