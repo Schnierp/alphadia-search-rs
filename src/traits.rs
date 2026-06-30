@@ -28,6 +28,32 @@ pub trait DIADataTrait {
     fn mobility_values(&self) -> &[f32] {
         &[]
     }
+
+    /// Whether MS1 data is available for isotope envelope extraction.
+    fn has_ms1(&self) -> bool {
+        false
+    }
+
+    /// Extract MS1 isotope intensities from the MS1 observation.
+    ///
+    /// For each isotope m/z, sums intensity from MS1 cycles within
+    /// `[cycle_start, cycle_stop)` and within the scan band `[scan_start, scan_stop)`.
+    ///
+    /// Returns `(sum_intensity_per_isotope, max_height_per_isotope, weighted_mz_per_isotope)`.
+    ///
+    /// Default implementation returns zeros (override in concrete types with MS1 data).
+    fn extract_ms1_isotopes(
+        &self,
+        isotope_mz: &[f32],
+        _cycle_start: usize,
+        _cycle_stop: usize,
+        _scan_start: u16,
+        _scan_stop: u16,
+        _mass_tolerance_ppm: f32,
+    ) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+        let n = isotope_mz.len();
+        (vec![0.0; n], vec![0.0; n], vec![0.0; n])
+    }
 }
 
 /// Trait for quadrupole observation types that support XIC slice filling

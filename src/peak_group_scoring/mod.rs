@@ -13,8 +13,9 @@ use crate::peak_group_scoring::utils::{
     calculate_fwhm_rt, calculate_hyperscore, calculate_hyperscore_inverse_mass_error,
     calculate_longest_ion_series, calculate_mobility_fwhm, calculate_mobility_observed,
     calculate_reference_frame_cosines, calculate_top_k_correlation,
-    calculate_top_k_ion_type_correlation, correlation_axis_0, filter_non_zero,
-    intensity_ion_series, median_axis_0, normalize_profiles,
+    calculate_top_k_ion_type_correlation, compute_isotope_mz, compute_ms1_features,
+    correlation_axis_0, filter_non_zero, intensity_ion_series, median_axis_0,
+    normalize_profiles,
 };
 use crate::precursor::Precursor;
 use crate::traits::DIADataTrait;
@@ -396,6 +397,41 @@ impl PeakGroupScoring {
             &dia_data.rt_index().rt,
         );
 
+        // ── MS1 Envelope Features ────────────────────────────────────────────
+        let n_isotopes = precursor.isotope_intensity.len();
+        let (
+            mono_ms1_intensity,
+            top_ms1_intensity,
+            sum_ms1_intensity,
+            weighted_ms1_intensity,
+            mono_ms1_height,
+            top_ms1_height,
+            sum_ms1_height,
+            weighted_ms1_height,
+            isotope_intensity_correlation,
+            isotope_height_correlation,
+            weighted_mass_deviation_ms1,
+        ) = if n_isotopes > 0 && dia_data.has_ms1() {
+            let isotope_mz = compute_isotope_mz(precursor.mz, precursor.charge, n_isotopes);
+            let (sum_int, height, obs_mz) = dia_data.extract_ms1_isotopes(
+                &isotope_mz,
+                cycle_start_idx,
+                cycle_stop_idx,
+                scan_start,
+                scan_stop,
+                self.params.mass_tolerance,
+            );
+            compute_ms1_features(
+                &sum_int,
+                &height,
+                &obs_mz,
+                &isotope_mz,
+                &precursor.isotope_intensity,
+            )
+        } else {
+            (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        };
+
         // Create and return candidate feature
         Some(CandidateFeature::new(
             candidate.precursor_idx,
@@ -455,6 +491,17 @@ impl PeakGroupScoring {
             n_y_ions,
             delta_frame_peak,
             base_width_rt,
+            mono_ms1_intensity,
+            top_ms1_intensity,
+            sum_ms1_intensity,
+            weighted_ms1_intensity,
+            mono_ms1_height,
+            top_ms1_height,
+            sum_ms1_height,
+            weighted_ms1_height,
+            isotope_intensity_correlation,
+            isotope_height_correlation,
+            weighted_mass_deviation_ms1,
         ))
     }
 }

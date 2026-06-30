@@ -710,3 +710,123 @@ pub fn calculate_delta_frame_peak(median_profile: &[f32]) -> f32 {
     let center = median_profile.len() / 2;
     argmax as f32 - center as f32
 }
+
+// ── MS1 Isotope Envelope Helpers ─────────────────────────────────────────────
+
+/// Compute isotope m/z values: mono + i * 1.0033548 / charge
+pub fn compute_isotope_mz(precursor_mz: f32, charge: u8, n_isotopes: usize) -> Vec<f32> {
+    let spacing = 1.003_354_8_f32 / charge.max(1) as f32;
+    (0..n_isotopes)
+        .map(|i| precursor_mz + i as f32 * spacing)
+        .collect()
+}
+
+/// Pearson correlation coefficient between two f32 slices.
+///
+/// Returns 0.0 for slices shorter than 2 elements or with zero variance.
+pub fn pearson_r(x: &[f32], y: &[f32]) -> f32 {
+    let n = x.len();
+    if n < 2 || y.len() != n {
+        return 0.0;
+    }
+    let mx: f32 = x.iter().sum::<f32>() / n as f32;
+    let my: f32 = y.iter().sum::<f32>() / n as f32;
+    let mut cov = 0.0f32;
+    let mut var_x = 0.0f32;
+    let mut var_y = 0.0f32;
+    for i in 0..n {
+        let dx = x[i] - mx;
+        let dy = y[i] - my;
+        cov += dx * dy;
+        var_x += dx * dx;
+        var_y += dy * dy;
+    }
+    let denom = (var_x * var_y).sqrt();
+    if denom < 1e-12 {
+        0.0
+    } else {
+        (cov / denom).clamp(-1.0, 1.0)
+    }
+}
+
+/// Compute all 11 MS1 envelope features from extracted isotope data.
+///
+/// Returns a tuple of:
+/// (mono_intensity, top_intensity, sum_intensity, weighted_intensity,
+///  mono_height, top_height, sum_height, weighted_height,
+///  isotope_intensity_correlation, isotope_height_correlation,
+///  weighted_mass_deviation)
+#[allow(clippy::type_complexity)]
+pub fn compute_ms1_features(
+    sum_intensity: &[f32],
+    height: &[f32],
+    observed_mz: &[f32],
+    isotope_mz: &[f32],
+    library_isotope_intensity: &[f32],
+) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f32) {
+    let n = sum_intensity.len();
+    if n == 0 {
+        return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    }
+
+    // Find the top (most intense) isotope index by library intensity
+    let top_idx = library_isotope_intensity
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+
+    // Intensity features (from summed XIC)
+    let mono = sum_intensity[0];
+    let top = sum_intensity.get(top_idx).copied().unwrap_or(0.0);
+    let sum: f32 = sum_intensity.iter().sum();
+    let weighted: f32 = sum_intensity
+        .iter()
+        .zip(library_isotope_intensity)
+        .map(|(s, l)| s * l)
+        .sum();
+
+    // Height features (max per-cycle)
+    let mono_h = height[0];
+    let top_h = height.get(top_idx).copied().unwrap_or(0.0);
+    let sum_h: f32 = height.iter().sum();
+    let weighted_h: f32 = height
+        .iter()
+        .zip(library_isotope_intensity)
+        .map(|(h, l)| h * l)
+        .sum();
+
+    // Isotope correlations (Pearson r between library pattern and observed)
+    let iso_int_corr = pearson_r(library_isotope_intensity, sum_intensity);
+    let iso_height_corr = pearson_r(library_isotope_intensity, height);
+
+    // Weighted mass deviation (ppm) — library-intensity-weighted mean of per-isotope ppm errors
+    let lib_sum: f32 = library_isotope_intensity.iter().sum();
+    let mass_dev: f32 = if lib_sum > 0.0 {
+        let weighted_sum: f32 = observed_mz
+            .iter()
+            .zip(isotope_mz)
+            .zip(library_isotope_intensity)
+            .filter(|((obs, _), _)| **obs > 0.0)
+            .map(|((obs, theo), lib_int)| ((obs - theo) / theo * 1e6) * lib_int)
+            .sum();
+        weighted_sum / lib_sum
+    } else {
+        0.0
+    };
+
+    (
+        mono,
+        top,
+        sum,
+        weighted,
+        mono_h,
+        top_h,
+        sum_h,
+        weighted_h,
+        iso_int_corr,
+        iso_height_corr,
+        mass_dev,
+    )
+}

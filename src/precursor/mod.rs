@@ -8,6 +8,11 @@ pub struct Precursor {
     /// non-timsTOF instruments.
     pub mobility: f32,
     pub naa: u8,
+    /// Precursor charge state (default 2 if not supplied).
+    pub charge: u8,
+    /// Library isotope intensities (relative, e.g. [1.0, 0.5, 0.2, 0.1]).
+    /// Used for MS1 envelope scoring.
+    pub isotope_intensity: Vec<f32>,
     pub fragment_mz: Vec<f32>,
     pub fragment_mz_library: Vec<f32>,
     pub fragment_intensity: Vec<f32>,

@@ -63,6 +63,18 @@ pub const FEATURE_NAMES: &[&str] = &[
     "n_y_ions",                 // count of y-ions with correlation > 0
     "delta_frame_peak",         // argmax offset from center of median XIC profile (cycles)
     "base_width_rt",            // FWHM of median XIC profile in RT units
+    // MS1 isotope envelope features (Phase 2)
+    "mono_ms1_intensity",           // summed MS1 intensity of monoisotopic peak
+    "top_ms1_intensity",            // summed MS1 intensity of most-intense isotope (by library)
+    "sum_ms1_intensity",            // total MS1 intensity across all isotopes
+    "weighted_ms1_intensity",       // library-intensity-weighted sum of MS1 isotopes
+    "mono_ms1_height",              // max per-cycle MS1 height of monoisotopic peak
+    "top_ms1_height",               // max per-cycle MS1 height of top isotope
+    "sum_ms1_height",               // sum of per-isotope max heights
+    "weighted_ms1_height",          // library-intensity-weighted sum of heights
+    "isotope_intensity_correlation", // Pearson r: observed vs library isotope pattern (by sum)
+    "isotope_height_correlation",   // Pearson r: observed vs library isotope pattern (by height)
+    "weighted_mass_deviation",      // library-weighted mean mass deviation (ppm) across isotopes
 ];
 
 #[derive(Debug, Clone)]
@@ -127,6 +139,18 @@ pub struct CandidateFeature {
     pub n_y_ions: f32,
     pub delta_frame_peak: f32,
     pub base_width_rt: f32,
+    // MS1 isotope envelope features
+    pub mono_ms1_intensity: f32,
+    pub top_ms1_intensity: f32,
+    pub sum_ms1_intensity: f32,
+    pub weighted_ms1_intensity: f32,
+    pub mono_ms1_height: f32,
+    pub top_ms1_height: f32,
+    pub sum_ms1_height: f32,
+    pub weighted_ms1_height: f32,
+    pub isotope_intensity_correlation: f32,
+    pub isotope_height_correlation: f32,
+    pub weighted_mass_deviation: f32,
 }
 
 impl CandidateFeature {
@@ -189,6 +213,17 @@ impl CandidateFeature {
         n_y_ions: f32,
         delta_frame_peak: f32,
         base_width_rt: f32,
+        mono_ms1_intensity: f32,
+        top_ms1_intensity: f32,
+        sum_ms1_intensity: f32,
+        weighted_ms1_intensity: f32,
+        mono_ms1_height: f32,
+        top_ms1_height: f32,
+        sum_ms1_height: f32,
+        weighted_ms1_height: f32,
+        isotope_intensity_correlation: f32,
+        isotope_height_correlation: f32,
+        weighted_mass_deviation: f32,
     ) -> Self {
         Self {
             precursor_idx,
@@ -248,6 +283,17 @@ impl CandidateFeature {
             n_y_ions,
             delta_frame_peak,
             base_width_rt,
+            mono_ms1_intensity,
+            top_ms1_intensity,
+            sum_ms1_intensity,
+            weighted_ms1_intensity,
+            mono_ms1_height,
+            top_ms1_height,
+            sum_ms1_height,
+            weighted_ms1_height,
+            isotope_intensity_correlation,
+            isotope_height_correlation,
+            weighted_mass_deviation,
         }
     }
 }
@@ -340,6 +386,17 @@ impl CandidateFeatureCollection {
         let mut n_y_ions = Array1::<f32>::zeros(n);
         let mut delta_frame_peak = Array1::<f32>::zeros(n);
         let mut base_width_rt = Array1::<f32>::zeros(n);
+        let mut mono_ms1_intensity = Array1::<f32>::zeros(n);
+        let mut top_ms1_intensity = Array1::<f32>::zeros(n);
+        let mut sum_ms1_intensity = Array1::<f32>::zeros(n);
+        let mut weighted_ms1_intensity = Array1::<f32>::zeros(n);
+        let mut mono_ms1_height = Array1::<f32>::zeros(n);
+        let mut top_ms1_height = Array1::<f32>::zeros(n);
+        let mut sum_ms1_height = Array1::<f32>::zeros(n);
+        let mut weighted_ms1_height = Array1::<f32>::zeros(n);
+        let mut isotope_intensity_correlation = Array1::<f32>::zeros(n);
+        let mut isotope_height_correlation = Array1::<f32>::zeros(n);
+        let mut weighted_mass_deviation = Array1::<f32>::zeros(n);
 
         for (i, feature) in self.features.iter().enumerate() {
             precursor_idxs[i] = feature.precursor_idx as u64;
@@ -399,6 +456,17 @@ impl CandidateFeatureCollection {
             n_y_ions[i] = feature.n_y_ions;
             delta_frame_peak[i] = feature.delta_frame_peak;
             base_width_rt[i] = feature.base_width_rt;
+            mono_ms1_intensity[i] = feature.mono_ms1_intensity;
+            top_ms1_intensity[i] = feature.top_ms1_intensity;
+            sum_ms1_intensity[i] = feature.sum_ms1_intensity;
+            weighted_ms1_intensity[i] = feature.weighted_ms1_intensity;
+            mono_ms1_height[i] = feature.mono_ms1_height;
+            top_ms1_height[i] = feature.top_ms1_height;
+            sum_ms1_height[i] = feature.sum_ms1_height;
+            weighted_ms1_height[i] = feature.weighted_ms1_height;
+            isotope_intensity_correlation[i] = feature.isotope_intensity_correlation;
+            isotope_height_correlation[i] = feature.isotope_height_correlation;
+            weighted_mass_deviation[i] = feature.weighted_mass_deviation;
         }
 
         let dict = PyDict::new(py);
@@ -531,6 +599,29 @@ impl CandidateFeatureCollection {
         dict.set_item("n_y_ions", n_y_ions.into_pyarray(py))?;
         dict.set_item("delta_frame_peak", delta_frame_peak.into_pyarray(py))?;
         dict.set_item("base_width_rt", base_width_rt.into_pyarray(py))?;
+        dict.set_item("mono_ms1_intensity", mono_ms1_intensity.into_pyarray(py))?;
+        dict.set_item("top_ms1_intensity", top_ms1_intensity.into_pyarray(py))?;
+        dict.set_item("sum_ms1_intensity", sum_ms1_intensity.into_pyarray(py))?;
+        dict.set_item(
+            "weighted_ms1_intensity",
+            weighted_ms1_intensity.into_pyarray(py),
+        )?;
+        dict.set_item("mono_ms1_height", mono_ms1_height.into_pyarray(py))?;
+        dict.set_item("top_ms1_height", top_ms1_height.into_pyarray(py))?;
+        dict.set_item("sum_ms1_height", sum_ms1_height.into_pyarray(py))?;
+        dict.set_item("weighted_ms1_height", weighted_ms1_height.into_pyarray(py))?;
+        dict.set_item(
+            "isotope_intensity_correlation",
+            isotope_intensity_correlation.into_pyarray(py),
+        )?;
+        dict.set_item(
+            "isotope_height_correlation",
+            isotope_height_correlation.into_pyarray(py),
+        )?;
+        dict.set_item(
+            "weighted_mass_deviation",
+            weighted_mass_deviation.into_pyarray(py),
+        )?;
 
         Ok(dict.into())
     }

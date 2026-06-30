@@ -6,8 +6,8 @@ use pyo3::types::PyDict;
 fn test_get_feature_names() {
     let feature_names = CandidateFeatureCollection::get_feature_names();
 
-    // Verify we have the expected number of f32 features (23 base + 8 ranked + fwhm_rt)
-    assert_eq!(feature_names.len(), 41);
+    // Verify we have the expected number of f32 features
+    assert_eq!(feature_names.len(), 66);
 
     // Verify some key feature names are present
     assert!(feature_names.contains(&"score".to_string()));
@@ -203,6 +203,31 @@ fn test_candidate_feature_collection_to_dict_arrays_dtypes_and_values() {
         11.0,  // num_profiles_filtered
         5.0,   // num_over_0_top6_idf
         3.0,   // num_over_50_top6_idf
+        0.85,  // reference_intensity_correlation
+        0.72,  // mean_reference_frame_cosine
+        0.88,  // top3_reference_frame_cosine
+        0.91,  // library_intensity_dot_product
+        0.9,   // mobility_observed
+        0.1,   // mobility_fwhm
+        0.1,   // base_width_mobility
+        0.82,  // top3_frame_correlation
+        0.78,  // top3_b_ion_correlation
+        0.85,  // top3_y_ion_correlation
+        4.0,   // n_b_ions
+        5.0,   // n_y_ions
+        1.0,   // delta_frame_peak
+        12.0,  // base_width_rt
+        1000.0, // mono_ms1_intensity
+        1200.0, // top_ms1_intensity
+        2500.0, // sum_ms1_intensity
+        1800.0, // weighted_ms1_intensity
+        500.0,  // mono_ms1_height
+        600.0,  // top_ms1_height
+        1300.0, // sum_ms1_height
+        900.0,  // weighted_ms1_height
+        0.95,   // isotope_intensity_correlation
+        0.92,   // isotope_height_correlation
+        -0.5,   // weighted_mass_deviation
     );
     let collection = CandidateFeatureCollection::from_vec(vec![feature]);
 

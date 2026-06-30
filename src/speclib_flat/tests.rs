@@ -450,6 +450,7 @@ fn test_speclib_flat_creation_sorting() {
         let fragment_number = PyArray1::from_slice(py, &[1u8; 12]);
         let fragment_position = PyArray1::from_slice(py, &[1u8; 12]);
         let fragment_type = PyArray1::from_slice(py, &[FragmentType::B; 12]);
+        let precursor_mobility = PyArray1::from_slice(py, &[0.0f32; 4]);
 
         let speclib = SpecLibFlat::from_arrays(
             precursor_idx.readonly(),
@@ -469,6 +470,10 @@ fn test_speclib_flat_creation_sorting() {
             fragment_number.readonly(),
             fragment_position.readonly(),
             fragment_type.readonly(),
+            precursor_mobility.readonly(),
+            None,
+            None,
+            4,
         );
 
         // Verify precursor_idx is now sorted
@@ -544,6 +549,7 @@ fn test_speclib_flat_fragment_mz_sorting() {
         let fragment_number_arr = PyArray1::from_slice(py, &fragment_number);
         let fragment_position_arr = PyArray1::from_slice(py, &fragment_position);
         let fragment_type_arr = PyArray1::from_slice(py, &fragment_type);
+        let precursor_mobility_arr = PyArray1::from_slice(py, &[0.0f32; 1]);
 
         let speclib = SpecLibFlat::from_arrays(
             precursor_idx_arr.readonly(),
@@ -563,6 +569,10 @@ fn test_speclib_flat_fragment_mz_sorting() {
             fragment_number_arr.readonly(),
             fragment_position_arr.readonly(),
             fragment_type_arr.readonly(),
+            precursor_mobility_arr.readonly(),
+            None,
+            None,
+            4,
         );
 
         let precursor = speclib.get_precursor_filtered(0, false, false, usize::MAX);
@@ -697,6 +707,7 @@ fn test_speclib_flat_idf_creation() {
         let fragment_number = PyArray1::from_slice(py, &[1u8; 2]);
         let fragment_position = PyArray1::from_slice(py, &[1u8; 2]);
         let fragment_type = PyArray1::from_slice(py, &[FragmentType::B; 2]);
+        let precursor_mobility = PyArray1::from_slice(py, &[0.0f32; 1]);
 
         let speclib = SpecLibFlat::from_arrays(
             precursor_idx.readonly(),
@@ -716,6 +727,10 @@ fn test_speclib_flat_idf_creation() {
             fragment_number.readonly(),
             fragment_position.readonly(),
             fragment_type.readonly(),
+            precursor_mobility.readonly(),
+            None,
+            None,
+            4,
         );
 
         let idf_values = speclib.idf.get_idf(&[100.0, 300.0]);

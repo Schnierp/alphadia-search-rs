@@ -69,6 +69,17 @@ pub struct SpecLibFlat {
     /// Fragment type values
     fragment_type: Vec<u8>,
 
+    /// Precursor charge states, sorted according to precursor_idx order.
+    /// Default charge is 2 when not provided.
+    precursor_charge: Vec<u8>,
+
+    /// Flattened isotope intensities: n_precursors * n_isotopes entries.
+    /// Layout: [prec0_iso0, prec0_iso1, ..., prec0_isoN, prec1_iso0, ...]
+    isotope_intensity: Vec<f32>,
+
+    /// Number of isotopes per precursor (typically 4)
+    n_isotopes: usize,
+
     /// Fragment IDF calculator
     pub idf: InverseDocumentFrequency,
 }
@@ -96,12 +107,38 @@ impl SpecLibFlat {
             fragment_number: Vec::new(),
             fragment_position: Vec::new(),
             fragment_type: Vec::new(),
+            precursor_charge: Vec::new(),
+            isotope_intensity: Vec::new(),
+            n_isotopes: 4,
             idf: InverseDocumentFrequency::new(&[]),
         }
     }
 
     #[staticmethod]
     #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (
+        precursor_idx,
+        precursor_mz_library,
+        precursor_mz,
+        precursor_rt_library,
+        precursor_rt,
+        precursor_naa,
+        flat_frag_start_idx,
+        flat_frag_stop_idx,
+        fragment_mz_library,
+        fragment_mz,
+        fragment_intensity,
+        fragment_cardinality,
+        fragment_charge,
+        fragment_loss_type,
+        fragment_number,
+        fragment_position,
+        fragment_type,
+        precursor_mobility,
+        precursor_charge=None,
+        isotope_intensity=None,
+        n_isotopes=4,
+    ))]
     fn from_arrays(
         precursor_idx: PyReadonlyArray1<'_, usize>,
         precursor_mz_library: PyReadonlyArray1<'_, f32>,
@@ -121,6 +158,9 @@ impl SpecLibFlat {
         fragment_position: PyReadonlyArray1<'_, u8>,
         fragment_type: PyReadonlyArray1<'_, u8>,
         precursor_mobility: PyReadonlyArray1<'_, f32>,
+        precursor_charge: Option<PyReadonlyArray1<'_, u8>>,
+        isotope_intensity: Option<PyReadonlyArray1<'_, f32>>,
+        n_isotopes: usize,
     ) -> Self {
         // Convert arrays to vectors
         let precursor_idx_vec = precursor_idx.as_array().to_vec();
@@ -170,6 +210,52 @@ impl SpecLibFlat {
         let sorted_flat_frag_stop_idx: Vec<usize> =
             indices.iter().map(|&i| flat_frag_stop_idx_vec[i]).collect();
 
+        // Handle optional precursor_charge (default: charge 2 for all)
+        let n_precursors = sorted_precursor_idx.len();
+        let sorted_precursor_charge: Vec<u8> = match precursor_charge {
+            Some(arr) => {
+                let charge_vec = arr.as_array().to_vec();
+                indices.iter().map(|&i| charge_vec[i]).collect()
+            }
+            None => vec![2u8; n_precursors],
+        };
+
+        // Handle optional isotope_intensity (default: [1.0, 0.5, 0.2, 0.1] per precursor)
+        let sorted_isotope_intensity: Vec<f32> = match isotope_intensity {
+            Some(arr) => {
+                let iso_vec = arr.as_array().to_vec();
+                // Reorder blocks of n_isotopes according to sorted indices
+                let mut sorted = Vec::with_capacity(n_precursors * n_isotopes);
+                for &i in &indices {
+                    let start = i * n_isotopes;
+                    let end = (start + n_isotopes).min(iso_vec.len());
+                    if start < iso_vec.len() {
+                        sorted.extend_from_slice(&iso_vec[start..end]);
+                        // Pad if the source block is short
+                        for _ in (end - start)..n_isotopes {
+                            sorted.push(0.0);
+                        }
+                    } else {
+                        // Precursor has no isotope data; use defaults
+                        sorted.extend_from_slice(&[1.0, 0.5, 0.2, 0.1]);
+                    }
+                }
+                sorted
+            }
+            None => {
+                // Default isotope pattern repeated for each precursor
+                let default_pattern = [1.0f32, 0.5, 0.2, 0.1];
+                let mut iso = Vec::with_capacity(n_precursors * n_isotopes);
+                for _ in 0..n_precursors {
+                    iso.extend_from_slice(&default_pattern[..n_isotopes.min(4)]);
+                    for _ in 4..n_isotopes {
+                        iso.push(0.05);
+                    }
+                }
+                iso
+            }
+        };
+
         // Create IDF from fragment m/z library values
         let idf = InverseDocumentFrequency::new(&fragment_mz_library_vec);
 
@@ -192,6 +278,9 @@ impl SpecLibFlat {
             fragment_number: fragment_number_vec,
             fragment_position: fragment_position_vec,
             fragment_type: fragment_type_vec,
+            precursor_charge: sorted_precursor_charge,
+            isotope_intensity: sorted_isotope_intensity,
+            n_isotopes,
             idf,
         }
     }
@@ -363,8 +452,18 @@ impl SpecLibFlat {
         let precursor_rt_library = self.precursor_rt_library[index];
         let precursor_mobility = self.precursor_mobility.get(index).copied().unwrap_or(0.0);
         let precursor_naa = self.precursor_naa[index];
+        let charge = self.precursor_charge.get(index).copied().unwrap_or(2);
         let start_idx = self.flat_frag_start_idx[index];
         let stop_idx = self.flat_frag_stop_idx[index];
+
+        // Slice isotope_intensity for this precursor
+        let iso_start = index * self.n_isotopes;
+        let iso_end = (iso_start + self.n_isotopes).min(self.isotope_intensity.len());
+        let isotope_intensity = if iso_start < self.isotope_intensity.len() {
+            self.isotope_intensity[iso_start..iso_end].to_vec()
+        } else {
+            vec![1.0, 0.5, 0.2, 0.1]
+        };
 
         let fragment_mz = self.fragment_mz[start_idx..stop_idx].to_vec();
         let fragment_mz_library = self.fragment_mz_library[start_idx..stop_idx].to_vec();
@@ -384,6 +483,8 @@ impl SpecLibFlat {
             rt_library: precursor_rt_library,
             mobility: precursor_mobility,
             naa: precursor_naa,
+            charge,
+            isotope_intensity,
             fragment_mz,
             fragment_mz_library,
             fragment_intensity,
@@ -410,8 +511,18 @@ impl SpecLibFlat {
         let precursor_rt_library = self.precursor_rt_library[index];
         let precursor_mobility = self.precursor_mobility.get(index).copied().unwrap_or(0.0);
         let precursor_naa = self.precursor_naa[index];
+        let charge = self.precursor_charge.get(index).copied().unwrap_or(2);
         let start_idx = self.flat_frag_start_idx[index];
         let stop_idx = self.flat_frag_stop_idx[index];
+
+        // Slice isotope_intensity for this precursor
+        let iso_start = index * self.n_isotopes;
+        let iso_end = (iso_start + self.n_isotopes).min(self.isotope_intensity.len());
+        let isotope_intensity = if iso_start < self.isotope_intensity.len() {
+            self.isotope_intensity[iso_start..iso_end].to_vec()
+        } else {
+            vec![1.0, 0.5, 0.2, 0.1]
+        };
 
         let raw_fragment_mz = &self.fragment_mz[start_idx..stop_idx];
         let raw_fragment_mz_library = &self.fragment_mz_library[start_idx..stop_idx];
@@ -456,6 +567,8 @@ impl SpecLibFlat {
             rt_library: precursor_rt_library,
             mobility: precursor_mobility,
             naa: precursor_naa,
+            charge,
+            isotope_intensity,
             fragment_mz,
             fragment_mz_library,
             fragment_intensity,

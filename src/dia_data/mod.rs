@@ -283,7 +283,10 @@ impl DIAData {
 
     #[getter]
     pub fn has_ms1(&self) -> bool {
-        false
+        // The MS1 observation has isolation_window [0.0, 0.0]
+        self.quadrupole_observations
+            .iter()
+            .any(|obs| obs.isolation_window[0] == 0.0 && obs.isolation_window[1] == 0.0)
     }
 
     #[getter]
@@ -328,6 +331,173 @@ impl crate::traits::DIADataTrait for DIAData {
 
     fn mobility_values(&self) -> &[f32] {
         self.mobility_values.as_slice().unwrap_or(&[])
+    }
+
+    fn has_ms1(&self) -> bool {
+        self.quadrupole_observations
+            .iter()
+            .any(|obs| obs.isolation_window[0] == 0.0 && obs.isolation_window[1] == 0.0)
+    }
+
+    fn extract_ms1_isotopes(
+        &self,
+        isotope_mz: &[f32],
+        cycle_start: usize,
+        cycle_stop: usize,
+        scan_start: u16,
+        scan_stop: u16,
+        mass_tolerance_ppm: f32,
+    ) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+        // Delegate to the inherent method on DIAData
+        DIAData::extract_ms1_isotopes(
+            self,
+            isotope_mz,
+            cycle_start,
+            cycle_stop,
+            scan_start,
+            scan_stop,
+            mass_tolerance_ppm,
+        )
+    }
+}
+
+/// MS1 isotope extraction methods (not exposed to Python)
+impl DIAData {
+    /// Find the index of the MS1 observation (isolation_window == [0, 0]).
+    ///
+    /// Returns `None` if no MS1 observation exists.
+    pub fn get_ms1_observation_index(&self) -> Option<usize> {
+        self.quadrupole_observations
+            .iter()
+            .position(|obs| obs.isolation_window[0] == 0.0 && obs.isolation_window[1] == 0.0)
+    }
+
+    /// Extract MS1 isotope intensities from the MS1 observation.
+    ///
+    /// For each isotope m/z, sums intensity from MS1 cycles within
+    /// `[cycle_start, cycle_stop)` and within the scan band `[scan_start, scan_stop)`.
+    ///
+    /// Returns `(sum_intensity_per_isotope, max_height_per_isotope, weighted_mz_per_isotope)`.
+    pub fn extract_ms1_isotopes(
+        &self,
+        isotope_mz: &[f32],
+        cycle_start: usize,
+        cycle_stop: usize,
+        scan_start: u16,
+        scan_stop: u16,
+        mass_tolerance_ppm: f32,
+    ) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+        let n_isotopes = isotope_mz.len();
+        let mut sum_intensity = vec![0.0f32; n_isotopes];
+        let mut max_height = vec![0.0f32; n_isotopes];
+        let mut weighted_mz = vec![0.0f32; n_isotopes];
+
+        let ms1_idx = match self.get_ms1_observation_index() {
+            Some(idx) => idx,
+            None => return (sum_intensity, max_height, weighted_mz),
+        };
+
+        let ms1_obs = &self.quadrupole_observations[ms1_idx];
+        let mz_index = MZIndex::global();
+        let n_cycles = cycle_stop.saturating_sub(cycle_start);
+        if n_cycles == 0 {
+            return (sum_intensity, max_height, weighted_mz);
+        }
+
+        // For each isotope m/z, extract a mini-XIC from the MS1 observation
+        // then compute sum, height (max per cycle), and intensity-weighted m/z.
+        for (iso_idx, &iso_mz) in isotope_mz.iter().enumerate() {
+            // Use a temporary XIC array for this isotope
+            let mut xic = vec![0.0f32; n_cycles];
+            let mut mz_xic = vec![0.0f32; n_cycles];
+
+            // Calculate the m/z window for this isotope
+            let lower_mz = iso_mz * (1.0 - mass_tolerance_ppm * 1e-6);
+            let upper_mz = iso_mz * (1.0 + mass_tolerance_ppm * 1e-6);
+
+            // Iterate over m/z bins that fall within tolerance
+            for mz_bin_idx in mz_index.mz_range_indices(lower_mz, upper_mz) {
+                let start_pos = ms1_obs.slice_starts[mz_bin_idx] as usize;
+                let end_pos = ms1_obs.slice_starts[mz_bin_idx + 1] as usize;
+
+                if start_pos >= end_pos {
+                    continue;
+                }
+
+                let cycles_slice = &ms1_obs.cycle_indices[start_pos..end_pos];
+                let intensities_slice = &ms1_obs.intensities[start_pos..end_pos];
+                let has_scan_data = !ms1_obs.scan_indices.is_empty();
+
+                // Binary search for the start of the cycle range
+                let search_start = cycles_slice
+                    .binary_search(&(cycle_start as u16))
+                    .unwrap_or_else(|i| i);
+
+                for peak_idx in search_start..cycles_slice.len() {
+                    let cycle_idx = cycles_slice[peak_idx] as usize;
+                    if cycle_idx >= cycle_stop {
+                        break;
+                    }
+                    if cycle_idx < cycle_start {
+                        continue;
+                    }
+
+                    // Scan-band filter if applicable
+                    if has_scan_data && scan_stop < u16::MAX {
+                        let scan = ms1_obs.scan_indices[start_pos + peak_idx];
+                        if scan < scan_start || scan >= scan_stop {
+                            continue;
+                        }
+                    }
+
+                    let intensity = intensities_slice[peak_idx];
+                    let rel_cycle = cycle_idx - cycle_start;
+                    xic[rel_cycle] += intensity;
+
+                    // Running weighted m/z average
+                    let bin_mz = mz_index.mz[mz_bin_idx];
+                    let old_sum = mz_xic[rel_cycle];
+                    let new_sum = old_sum + intensity;
+                    if new_sum > 0.0 {
+                        // weighted_mz = (old_weighted * old_sum + bin_mz * intensity) / new_sum
+                        // But we don't store the running weighted mz separately; use raw accumulation
+                        mz_xic[rel_cycle] =
+                            (mz_xic[rel_cycle] * old_sum + bin_mz * intensity) / new_sum;
+                    }
+                }
+            }
+
+            // Compute features from XIC: sum, max per cycle (height), and weighted m/z
+            let mut total_intensity = 0.0f32;
+            let mut total_weight = 0.0f32;
+            let mut peak_height = 0.0f32;
+
+            for c in 0..n_cycles {
+                total_intensity += xic[c];
+                if xic[c] > peak_height {
+                    peak_height = xic[c];
+                }
+                if xic[c] > 0.0 {
+                    total_weight += xic[c];
+                }
+            }
+
+            sum_intensity[iso_idx] = total_intensity;
+            max_height[iso_idx] = peak_height;
+
+            // Intensity-weighted mean m/z across cycles
+            if total_weight > 0.0 {
+                let mut mz_weighted_sum = 0.0f32;
+                for c in 0..n_cycles {
+                    if xic[c] > 0.0 {
+                        mz_weighted_sum += mz_xic[c] * xic[c];
+                    }
+                }
+                weighted_mz[iso_idx] = mz_weighted_sum / total_weight;
+            }
+        }
+
+        (sum_intensity, max_height, weighted_mz)
     }
 }
 
