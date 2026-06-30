@@ -480,14 +480,10 @@ impl PeakGroupScoring {
         // n_observations: count of fragments with sum(XIC) > 0
         let n_observations = sum_intensities.iter().filter(|&&x| x > 0.0).count() as f32;
 
-        // mean_observation_score = mean(correlation * library_intensity) across fragments
-        let mean_observation_score = if !correlations.is_empty() {
-            correlations
-                .iter()
-                .zip(&precursor.fragment_intensity)
-                .map(|(c, l)| c * l)
-                .sum::<f32>()
-                / correlations.len() as f32
+        // mean_observation_score = fraction of fragments that are observed (have signal).
+        // Must match Python definition: np.mean(fragment_mask_1d) where mask = sum > 0.
+        let mean_observation_score = if !sum_intensities.is_empty() {
+            n_observations / sum_intensities.len() as f32
         } else {
             0.0
         };
