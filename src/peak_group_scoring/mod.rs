@@ -9,11 +9,12 @@ use crate::constants::FragmentType;
 use crate::dense_xic_observation::DenseXICMZObservation;
 use crate::dia_data::DIAData;
 use crate::peak_group_scoring::utils::{
-    calculate_correlation_safe, calculate_dot_product, calculate_fwhm_rt, calculate_hyperscore,
-    calculate_hyperscore_inverse_mass_error, calculate_longest_ion_series,
-    calculate_mobility_fwhm, calculate_mobility_observed,
-    calculate_reference_frame_cosines, correlation_axis_0, filter_non_zero, intensity_ion_series,
-    median_axis_0, normalize_profiles,
+    calculate_correlation_safe, calculate_delta_frame_peak, calculate_dot_product,
+    calculate_fwhm_rt, calculate_hyperscore, calculate_hyperscore_inverse_mass_error,
+    calculate_longest_ion_series, calculate_mobility_fwhm, calculate_mobility_observed,
+    calculate_reference_frame_cosines, calculate_top_k_correlation,
+    calculate_top_k_ion_type_correlation, correlation_axis_0, filter_non_zero,
+    intensity_ion_series, median_axis_0, normalize_profiles,
 };
 use crate::precursor::Precursor;
 use crate::traits::DIADataTrait;
@@ -363,6 +364,38 @@ impl PeakGroupScoring {
         );
         let base_width_mobility = mobility_fwhm; // same value for single-band implementation
 
+        // ── Frame correlation features ───────────────────────────────────────
+        // Per-fragment XIC correlations broken down by ion type and intensity rank.
+        let top3_frame_correlation = calculate_top_k_correlation(
+            &correlations,
+            &precursor.fragment_intensity,
+            3,
+        );
+
+        let (top3_b_ion_correlation, n_b_ions) = calculate_top_k_ion_type_correlation(
+            &correlations,
+            &precursor.fragment_intensity,
+            &precursor.fragment_type,
+            FragmentType::B,
+            3,
+        );
+
+        let (top3_y_ion_correlation, n_y_ions) = calculate_top_k_ion_type_correlation(
+            &correlations,
+            &precursor.fragment_intensity,
+            &precursor.fragment_type,
+            FragmentType::Y,
+            3,
+        );
+
+        let delta_frame_peak = calculate_delta_frame_peak(&median_profile_filtered);
+
+        let base_width_rt = calculate_fwhm_rt(
+            &median_profile_filtered,
+            cycle_start_idx,
+            &dia_data.rt_index().rt,
+        );
+
         // Create and return candidate feature
         Some(CandidateFeature::new(
             candidate.precursor_idx,
@@ -415,6 +448,13 @@ impl PeakGroupScoring {
             mobility_observed,
             mobility_fwhm,
             base_width_mobility,
+            top3_frame_correlation,
+            top3_b_ion_correlation,
+            top3_y_ion_correlation,
+            n_b_ions,
+            n_y_ions,
+            delta_frame_peak,
+            base_width_rt,
         ))
     }
 }

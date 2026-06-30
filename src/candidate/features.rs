@@ -55,6 +55,14 @@ pub const FEATURE_NAMES: &[&str] = &[
     "mobility_observed",        // predicted 1/K0 of the search window centre (proxy for observed)
     "mobility_fwhm",            // 1/K0 width of the scan band (scan_stop - scan_start in 1/K0)
     "base_width_mobility",      // same as mobility_fwhm (window width, for Python feature parity)
+    // Frame correlation features — per-fragment XIC vs median profile, by ion type
+    "top3_frame_correlation",   // mean correlation of 3 highest-library-intensity fragments
+    "top3_b_ion_correlation",   // mean correlation of top-3 b-ions
+    "top3_y_ion_correlation",   // mean correlation of top-3 y-ions
+    "n_b_ions",                 // count of b-ions with correlation > 0
+    "n_y_ions",                 // count of y-ions with correlation > 0
+    "delta_frame_peak",         // argmax offset from center of median XIC profile (cycles)
+    "base_width_rt",            // FWHM of median XIC profile in RT units
 ];
 
 #[derive(Debug, Clone)]
@@ -111,6 +119,14 @@ pub struct CandidateFeature {
     pub mobility_observed: f32,
     pub mobility_fwhm: f32,
     pub base_width_mobility: f32,
+    // Frame correlation features
+    pub top3_frame_correlation: f32,
+    pub top3_b_ion_correlation: f32,
+    pub top3_y_ion_correlation: f32,
+    pub n_b_ions: f32,
+    pub n_y_ions: f32,
+    pub delta_frame_peak: f32,
+    pub base_width_rt: f32,
 }
 
 impl CandidateFeature {
@@ -166,6 +182,13 @@ impl CandidateFeature {
         mobility_observed: f32,
         mobility_fwhm: f32,
         base_width_mobility: f32,
+        top3_frame_correlation: f32,
+        top3_b_ion_correlation: f32,
+        top3_y_ion_correlation: f32,
+        n_b_ions: f32,
+        n_y_ions: f32,
+        delta_frame_peak: f32,
+        base_width_rt: f32,
     ) -> Self {
         Self {
             precursor_idx,
@@ -218,6 +241,13 @@ impl CandidateFeature {
             mobility_observed,
             mobility_fwhm,
             base_width_mobility,
+            top3_frame_correlation,
+            top3_b_ion_correlation,
+            top3_y_ion_correlation,
+            n_b_ions,
+            n_y_ions,
+            delta_frame_peak,
+            base_width_rt,
         }
     }
 }
@@ -303,6 +333,13 @@ impl CandidateFeatureCollection {
         let mut mobility_observed = Array1::<f32>::zeros(n);
         let mut mobility_fwhm = Array1::<f32>::zeros(n);
         let mut base_width_mobility = Array1::<f32>::zeros(n);
+        let mut top3_frame_correlation = Array1::<f32>::zeros(n);
+        let mut top3_b_ion_correlation = Array1::<f32>::zeros(n);
+        let mut top3_y_ion_correlation = Array1::<f32>::zeros(n);
+        let mut n_b_ions = Array1::<f32>::zeros(n);
+        let mut n_y_ions = Array1::<f32>::zeros(n);
+        let mut delta_frame_peak = Array1::<f32>::zeros(n);
+        let mut base_width_rt = Array1::<f32>::zeros(n);
 
         for (i, feature) in self.features.iter().enumerate() {
             precursor_idxs[i] = feature.precursor_idx as u64;
@@ -355,6 +392,13 @@ impl CandidateFeatureCollection {
             mobility_observed[i] = feature.mobility_observed;
             mobility_fwhm[i] = feature.mobility_fwhm;
             base_width_mobility[i] = feature.base_width_mobility;
+            top3_frame_correlation[i] = feature.top3_frame_correlation;
+            top3_b_ion_correlation[i] = feature.top3_b_ion_correlation;
+            top3_y_ion_correlation[i] = feature.top3_y_ion_correlation;
+            n_b_ions[i] = feature.n_b_ions;
+            n_y_ions[i] = feature.n_y_ions;
+            delta_frame_peak[i] = feature.delta_frame_peak;
+            base_width_rt[i] = feature.base_width_rt;
         }
 
         let dict = PyDict::new(py);
@@ -471,6 +515,22 @@ impl CandidateFeatureCollection {
         dict.set_item("mobility_observed", mobility_observed.into_pyarray(py))?;
         dict.set_item("mobility_fwhm", mobility_fwhm.into_pyarray(py))?;
         dict.set_item("base_width_mobility", base_width_mobility.into_pyarray(py))?;
+        dict.set_item(
+            "top3_frame_correlation",
+            top3_frame_correlation.into_pyarray(py),
+        )?;
+        dict.set_item(
+            "top3_b_ion_correlation",
+            top3_b_ion_correlation.into_pyarray(py),
+        )?;
+        dict.set_item(
+            "top3_y_ion_correlation",
+            top3_y_ion_correlation.into_pyarray(py),
+        )?;
+        dict.set_item("n_b_ions", n_b_ions.into_pyarray(py))?;
+        dict.set_item("n_y_ions", n_y_ions.into_pyarray(py))?;
+        dict.set_item("delta_frame_peak", delta_frame_peak.into_pyarray(py))?;
+        dict.set_item("base_width_rt", base_width_rt.into_pyarray(py))?;
 
         Ok(dict.into())
     }

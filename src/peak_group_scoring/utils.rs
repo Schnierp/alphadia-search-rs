@@ -596,3 +596,117 @@ pub fn calculate_fwhm_rt(
 
     0.0
 }
+
+/// Mean correlation of the top-K fragments by library intensity.
+///
+/// Sorts fragment indices by descending library intensity, takes the top-K,
+/// and returns the mean of their correlations.
+/// Returns 0.0 when inputs are empty or mismatched.
+pub fn calculate_top_k_correlation(
+    correlations: &[f32],
+    fragment_intensity: &[f32],
+    k: usize,
+) -> f32 {
+    if correlations.is_empty()
+        || fragment_intensity.is_empty()
+        || correlations.len() != fragment_intensity.len()
+    {
+        return 0.0;
+    }
+
+    // Sort indices by descending library intensity
+    let mut indices: Vec<usize> = (0..fragment_intensity.len()).collect();
+    indices.sort_unstable_by(|&a, &b| {
+        fragment_intensity[b]
+            .partial_cmp(&fragment_intensity[a])
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    let top_k: Vec<f32> = indices.iter().take(k).map(|&i| correlations[i]).collect();
+
+    if top_k.is_empty() {
+        0.0
+    } else {
+        top_k.iter().sum::<f32>() / top_k.len() as f32
+    }
+}
+
+/// Mean correlation of the top-K fragments of a given type, plus count of
+/// fragments of that type with correlation > 0.
+///
+/// Filters fragments to those matching `target_type`, sorts by descending
+/// library intensity, takes the top-K correlations, and returns:
+///   (mean_top_k_correlation, count_with_positive_correlation)
+///
+/// Returns (0.0, 0.0) when no fragments of the target type exist.
+pub fn calculate_top_k_ion_type_correlation(
+    correlations: &[f32],
+    fragment_intensity: &[f32],
+    fragment_type: &[u8],
+    target_type: u8,
+    k: usize,
+) -> (f32, f32) {
+    let n = correlations.len();
+    if n == 0 || fragment_intensity.len() != n || fragment_type.len() != n {
+        return (0.0, 0.0);
+    }
+
+    // Collect indices that match the target fragment type
+    let mut type_indices: Vec<usize> = (0..n)
+        .filter(|&i| fragment_type[i] == target_type)
+        .collect();
+
+    if type_indices.is_empty() {
+        return (0.0, 0.0);
+    }
+
+    // Count fragments of this type with correlation > 0
+    let n_positive = type_indices
+        .iter()
+        .filter(|&&i| correlations[i] > 0.0)
+        .count() as f32;
+
+    // Sort by descending library intensity
+    type_indices.sort_unstable_by(|&a, &b| {
+        fragment_intensity[b]
+            .partial_cmp(&fragment_intensity[a])
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    // Take top-K and compute mean correlation
+    let top_k: Vec<f32> = type_indices
+        .iter()
+        .take(k)
+        .map(|&i| correlations[i])
+        .collect();
+
+    let mean_corr = if top_k.is_empty() {
+        0.0
+    } else {
+        top_k.iter().sum::<f32>() / top_k.len() as f32
+    };
+
+    (mean_corr, n_positive)
+}
+
+/// Offset of the argmax from the center of the median XIC profile.
+///
+/// Returns `argmax(profile) - len(profile) / 2` as a float.
+/// This captures whether the peak is shifted left or right from the
+/// expected centre of the extraction window (in cycle units).
+/// Returns 0.0 for empty profiles.
+pub fn calculate_delta_frame_peak(median_profile: &[f32]) -> f32 {
+    if median_profile.is_empty() {
+        return 0.0;
+    }
+
+    let argmax = median_profile
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(idx, _)| idx)
+        .unwrap_or(0);
+
+    let center = median_profile.len() / 2;
+    argmax as f32 - center as f32
+}
