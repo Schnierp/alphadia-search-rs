@@ -191,5 +191,81 @@ impl DenseXICMZObservation {
     }
 }
 
+/// Dense per-scan profiles for computing scan (mobility) correlation features.
+///
+/// Shape: `(n_fragments, scan_stop - scan_start)` — intensity summed across all
+/// RT cycles for each fragment at each scan index.  This is the orthogonal view
+/// to the standard dense XIC (which sums across scans to give per-cycle profiles).
+pub struct DenseScanProfileObservation {
+    /// Dense scan profile matrix: [fragment_index, scan_offset] -> intensity
+    pub scan_profile: Array2<f32>,
+}
+
+impl DenseScanProfileObservation {
+    /// Build per-scan intensity profiles from the raw DIA data.
+    ///
+    /// Returns `None` when:
+    /// - `scan_start >= scan_stop` (no valid mobility range)
+    /// - `scan_indices` are empty (non-mobility instrument)
+    /// - `scan_stop == u16::MAX` (all-scans sentinel, no meaningful scan profile)
+    ///
+    /// Otherwise returns shape `(n_fragments, scan_stop - scan_start)`.
+    pub fn new<T: DIADataTrait>(
+        dia_data: &T,
+        precursor_mz: f32,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        scan_start: u16,
+        scan_stop: u16,
+        mass_tolerance: f32,
+        fragment_mz: &[f32],
+    ) -> Option<Self> {
+        // Guard: no valid mobility range
+        if scan_start >= scan_stop || scan_stop == u16::MAX {
+            return None;
+        }
+
+        let n_scans = (scan_stop - scan_start) as usize;
+        let n_fragments = fragment_mz.len();
+
+        if n_scans < 2 || n_fragments == 0 {
+            return None;
+        }
+
+        let mut scan_profile = Array2::zeros((n_fragments, n_scans));
+
+        let valid_obs_idxs = dia_data.get_valid_observations(precursor_mz);
+
+        // Check if the first observation has scan data; if not, bail out early
+        if let Some(&first_obs_idx) = valid_obs_idxs.first() {
+            let obs = &dia_data.quadrupole_observations()[first_obs_idx];
+            if !obs.has_scan_data() {
+                return None;
+            }
+        } else {
+            return None;
+        }
+
+        for &obs_idx in &valid_obs_idxs {
+            let obs = &dia_data.quadrupole_observations()[obs_idx];
+
+            for (f_idx, &f_mz) in fragment_mz.iter().enumerate() {
+                obs.fill_scan_profile_slice(
+                    dia_data.mz_index(),
+                    &mut scan_profile.row_mut(f_idx),
+                    cycle_start_idx,
+                    cycle_stop_idx,
+                    scan_start,
+                    scan_stop,
+                    mass_tolerance,
+                    f_mz,
+                );
+            }
+        }
+
+        Some(Self { scan_profile })
+    }
+}
+
 #[cfg(test)]
 mod tests;

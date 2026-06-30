@@ -75,6 +75,9 @@ pub const FEATURE_NAMES: &[&str] = &[
     "isotope_intensity_correlation", // Pearson r: observed vs library isotope pattern (by sum)
     "isotope_height_correlation",   // Pearson r: observed vs library isotope pattern (by height)
     "weighted_mass_deviation",      // library-weighted mean mass deviation (ppm) across isotopes
+    // Scan (mobility) correlation features — Phase 3 (2026-06-29)
+    "fragment_scan_correlation",     // mean Pearson r of fragment scan profiles vs median template
+    "template_scan_correlation",     // same as fragment for timsTOF (all scans see all fragments)
 ];
 
 #[derive(Debug, Clone)]
@@ -151,6 +154,9 @@ pub struct CandidateFeature {
     pub isotope_intensity_correlation: f32,
     pub isotope_height_correlation: f32,
     pub weighted_mass_deviation: f32,
+    // Scan (mobility) correlation features
+    pub fragment_scan_correlation: f32,
+    pub template_scan_correlation: f32,
 }
 
 impl CandidateFeature {
@@ -224,6 +230,8 @@ impl CandidateFeature {
         isotope_intensity_correlation: f32,
         isotope_height_correlation: f32,
         weighted_mass_deviation: f32,
+        fragment_scan_correlation: f32,
+        template_scan_correlation: f32,
     ) -> Self {
         Self {
             precursor_idx,
@@ -294,6 +302,8 @@ impl CandidateFeature {
             isotope_intensity_correlation,
             isotope_height_correlation,
             weighted_mass_deviation,
+            fragment_scan_correlation,
+            template_scan_correlation,
         }
     }
 }
@@ -397,6 +407,8 @@ impl CandidateFeatureCollection {
         let mut isotope_intensity_correlation = Array1::<f32>::zeros(n);
         let mut isotope_height_correlation = Array1::<f32>::zeros(n);
         let mut weighted_mass_deviation = Array1::<f32>::zeros(n);
+        let mut fragment_scan_correlation = Array1::<f32>::zeros(n);
+        let mut template_scan_correlation = Array1::<f32>::zeros(n);
 
         for (i, feature) in self.features.iter().enumerate() {
             precursor_idxs[i] = feature.precursor_idx as u64;
@@ -467,6 +479,8 @@ impl CandidateFeatureCollection {
             isotope_intensity_correlation[i] = feature.isotope_intensity_correlation;
             isotope_height_correlation[i] = feature.isotope_height_correlation;
             weighted_mass_deviation[i] = feature.weighted_mass_deviation;
+            fragment_scan_correlation[i] = feature.fragment_scan_correlation;
+            template_scan_correlation[i] = feature.template_scan_correlation;
         }
 
         let dict = PyDict::new(py);
@@ -621,6 +635,14 @@ impl CandidateFeatureCollection {
         dict.set_item(
             "weighted_mass_deviation",
             weighted_mass_deviation.into_pyarray(py),
+        )?;
+        dict.set_item(
+            "fragment_scan_correlation",
+            fragment_scan_correlation.into_pyarray(py),
+        )?;
+        dict.set_item(
+            "template_scan_correlation",
+            template_scan_correlation.into_pyarray(py),
         )?;
 
         Ok(dict.into())

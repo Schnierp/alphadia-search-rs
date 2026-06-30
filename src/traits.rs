@@ -58,6 +58,10 @@ pub trait DIADataTrait {
 
 /// Trait for quadrupole observation types that support XIC slice filling
 pub trait QuadrupoleObservationTrait {
+    /// Whether this observation has per-peak mobility scan indices.
+    /// Returns false for non-mobility instruments.
+    fn has_scan_data(&self) -> bool;
+
     fn fill_xic_slice(
         &self,
         mz_index: &MZIndex,
@@ -100,6 +104,25 @@ pub trait QuadrupoleObservationTrait {
         mz_index: &MZIndex,
         dense_xic: &mut ArrayViewMut1<f32>,
         dense_mz: &mut ArrayViewMut1<f32>,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        scan_start: u16,
+        scan_stop: u16,
+        mass_tolerance: f32,
+        mz: f32,
+    );
+
+    /// Accumulate intensity into a per-scan profile.
+    ///
+    /// For each peak in [cycle_start_idx, cycle_stop_idx) whose scan index is
+    /// in [scan_start, scan_stop), adds intensity to
+    /// `scan_profile[scan_index - scan_start]`.
+    ///
+    /// Does nothing for non-mobility instruments (empty scan_indices).
+    fn fill_scan_profile_slice(
+        &self,
+        mz_index: &MZIndex,
+        scan_profile: &mut ArrayViewMut1<f32>,
         cycle_start_idx: usize,
         cycle_stop_idx: usize,
         scan_start: u16,

@@ -711,6 +711,79 @@ pub fn calculate_delta_frame_peak(median_profile: &[f32]) -> f32 {
     argmax as f32 - center as f32
 }
 
+// ── Scan Correlation Helpers ─────────────────────────────────────────────────
+
+/// Mean Pearson correlation of fragment scan profiles with the median profile.
+///
+/// For each fragment:
+///   1. Normalize the scan profile (divide by row sum) so all fragments are on
+///      the same scale.
+///   2. Compute the element-wise median across fragments to produce a "template"
+///      scan profile.
+///   3. Compute Pearson r of each fragment vs the template.
+///   4. Return the mean correlation across fragments.
+///
+/// Returns 0.0 when n_frags < 2 or n_scans < 2 or all profiles are zero.
+pub fn calculate_scan_correlation(scan_profile: &Array2<f32>) -> f32 {
+    let (n_frags, n_scans) = scan_profile.dim();
+    if n_frags < 2 || n_scans < 2 {
+        return 0.0;
+    }
+
+    // Normalize each row by its sum (skip zero-sum rows)
+    let mut normalized = Array2::<f32>::zeros((n_frags, n_scans));
+    let mut active_rows: Vec<usize> = Vec::with_capacity(n_frags);
+
+    for f in 0..n_frags {
+        let row_sum: f32 = scan_profile.row(f).sum();
+        if row_sum > 0.0 {
+            for s in 0..n_scans {
+                normalized[[f, s]] = scan_profile[[f, s]] / row_sum;
+            }
+            active_rows.push(f);
+        }
+    }
+
+    if active_rows.len() < 2 {
+        return 0.0;
+    }
+
+    // Compute median scan profile across active fragments
+    let mut template = vec![0.0f32; n_scans];
+    let mut col_buf = Vec::with_capacity(active_rows.len());
+
+    for s in 0..n_scans {
+        col_buf.clear();
+        for &f in &active_rows {
+            col_buf.push(normalized[[f, s]]);
+        }
+        col_buf.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let mid = col_buf.len() / 2;
+        template[s] = if col_buf.len() % 2 == 0 {
+            (col_buf[mid - 1] + col_buf[mid]) / 2.0
+        } else {
+            col_buf[mid]
+        };
+    }
+
+    // Compute per-fragment Pearson r with template, return mean
+    let mut sum_corr = 0.0f32;
+    let mut count = 0u32;
+
+    for &f in &active_rows {
+        let row: Vec<f32> = normalized.row(f).to_vec();
+        let r = calculate_correlation_safe(&template, &row);
+        sum_corr += r;
+        count += 1;
+    }
+
+    if count == 0 {
+        0.0
+    } else {
+        sum_corr / count as f32
+    }
+}
+
 // ── MS1 Isotope Envelope Helpers ─────────────────────────────────────────────
 
 /// Compute isotope m/z values: mono + i * 1.0033548 / charge

@@ -225,6 +225,66 @@ impl QuadrupoleObservation {
         }
     }
 
+    /// Accumulate intensity into a per-scan profile.
+    ///
+    /// For each peak within [cycle_start_idx, cycle_stop_idx) whose scan index
+    /// falls within [scan_start, scan_stop), adds intensity to
+    /// `scan_profile[scan_index - scan_start]`.
+    ///
+    /// This produces the orthogonal view to `fill_xic_slice_for_scan_band`:
+    /// - fill_xic → shape (n_frags, n_cycles), summing across scans
+    /// - fill_scan_profile → shape (n_frags, n_scans), summing across cycles
+    ///
+    /// When `scan_indices` is empty (non-mobility data), does nothing.
+    pub fn fill_scan_profile_slice(
+        &self,
+        mz_index: &MZIndex,
+        scan_profile: &mut ArrayViewMut1<f32>,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        scan_start: u16,
+        scan_stop: u16,
+        mass_tolerance: f32,
+        mz: f32,
+    ) {
+        // No scan data → nothing to accumulate
+        if self.scan_indices.is_empty() {
+            return;
+        }
+
+        let delta_mz = mz * mass_tolerance * 1e-6;
+        let lower_mz = mz - delta_mz;
+        let upper_mz = mz + delta_mz;
+
+        for mz_idx in mz_index.mz_range_indices(lower_mz, upper_mz) {
+            let start = self.slice_starts[mz_idx] as usize;
+            let stop = self.slice_starts[mz_idx + 1] as usize;
+
+            let cycle_indices = &self.cycle_indices[start..stop];
+            let intensities = &self.intensities[start..stop];
+
+            // Binary search for cycle_start_idx
+            let start_pos = cycle_indices
+                .binary_search(&(cycle_start_idx as u16))
+                .unwrap_or_else(|idx| idx);
+
+            for i in start_pos..cycle_indices.len() {
+                let cycle_idx = cycle_indices[i] as usize;
+                if cycle_idx >= cycle_stop_idx {
+                    break;
+                }
+
+                let scan = self.scan_indices[start + i];
+                if scan < scan_start || scan >= scan_stop {
+                    continue;
+                }
+
+                let scan_offset = (scan - scan_start) as usize;
+                scan_profile[scan_offset] += intensities[i];
+            }
+        }
+    }
+
     /// Optimized fill_xic_slice method using direct array access
     pub fn fill_xic_slice(
         &self,
@@ -291,6 +351,10 @@ impl QuadrupoleObservation {
 
 // Implement the QuadrupoleObservationTrait for QuadrupoleObservation
 impl crate::traits::QuadrupoleObservationTrait for QuadrupoleObservation {
+    fn has_scan_data(&self) -> bool {
+        !self.scan_indices.is_empty()
+    }
+
     fn fill_xic_slice(
         &self,
         mz_index: &crate::mz_index::MZIndex,
@@ -410,6 +474,29 @@ impl crate::traits::QuadrupoleObservationTrait for QuadrupoleObservation {
             mz_index,
             dense_xic,
             dense_mz,
+            cycle_start_idx,
+            cycle_stop_idx,
+            scan_start,
+            scan_stop,
+            mass_tolerance,
+            mz,
+        )
+    }
+
+    fn fill_scan_profile_slice(
+        &self,
+        mz_index: &crate::mz_index::MZIndex,
+        scan_profile: &mut numpy::ndarray::ArrayViewMut1<f32>,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        scan_start: u16,
+        scan_stop: u16,
+        mass_tolerance: f32,
+        mz: f32,
+    ) {
+        self.fill_scan_profile_slice(
+            mz_index,
+            scan_profile,
             cycle_start_idx,
             cycle_stop_idx,
             scan_start,

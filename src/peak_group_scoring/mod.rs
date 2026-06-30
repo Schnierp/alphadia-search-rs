@@ -7,12 +7,13 @@ use crate::candidate::{
 };
 use crate::constants::FragmentType;
 use crate::dense_xic_observation::DenseXICMZObservation;
+use crate::dense_xic_observation::DenseScanProfileObservation;
 use crate::dia_data::DIAData;
 use crate::peak_group_scoring::utils::{
     calculate_correlation_safe, calculate_delta_frame_peak, calculate_dot_product,
     calculate_fwhm_rt, calculate_hyperscore, calculate_hyperscore_inverse_mass_error,
     calculate_longest_ion_series, calculate_mobility_fwhm, calculate_mobility_observed,
-    calculate_reference_frame_cosines, calculate_top_k_correlation,
+    calculate_reference_frame_cosines, calculate_scan_correlation, calculate_top_k_correlation,
     calculate_top_k_ion_type_correlation, compute_isotope_mz, compute_ms1_features,
     correlation_axis_0, filter_non_zero, intensity_ion_series, median_axis_0,
     normalize_profiles,
@@ -432,6 +433,28 @@ impl PeakGroupScoring {
             (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         };
 
+        // ── Scan correlation features ────────────────────────────────────────
+        // Build per-scan intensity profiles and compute mean fragment-vs-median
+        // correlation in the mobility (scan) dimension.
+        let (fragment_scan_correlation, template_scan_correlation) = {
+            let scan_profile_obs = DenseScanProfileObservation::new(
+                dia_data,
+                precursor.mz,
+                cycle_start_idx,
+                cycle_stop_idx,
+                scan_start,
+                scan_stop,
+                mass_tolerance,
+                &precursor.fragment_mz,
+            );
+            if let Some(obs) = scan_profile_obs {
+                let corr = calculate_scan_correlation(&obs.scan_profile);
+                (corr, corr) // template = fragment for timsTOF (all scans see all fragments)
+            } else {
+                (0.0, 0.0)
+            }
+        };
+
         // Create and return candidate feature
         Some(CandidateFeature::new(
             candidate.precursor_idx,
@@ -502,6 +525,8 @@ impl PeakGroupScoring {
             isotope_intensity_correlation,
             isotope_height_correlation,
             weighted_mass_deviation_ms1,
+            fragment_scan_correlation,
+            template_scan_correlation,
         ))
     }
 }
