@@ -508,12 +508,15 @@ impl PeakGroupScoring {
             weighted_mass_deviation_ms1,
         ) = if n_isotopes > 0 && dia_data.has_ms1() {
             let isotope_mz = compute_isotope_mz(precursor.mz, precursor.charge, n_isotopes);
+            // MS1 extraction must use ALL scans (no scan-band filter).
+            // Python sums across all mobility scans in the MS1 frame; applying the
+            // narrow DIA scan-band to MS1 discards ~90% of signal.
             let (sum_int, height, obs_mz) = dia_data.extract_ms1_isotopes(
                 &isotope_mz,
                 cycle_start_idx,
                 cycle_stop_idx,
-                scan_start,
-                scan_stop,
+                0,
+                u16::MAX,
                 self.params.mass_tolerance,
             );
             compute_ms1_features(
@@ -530,14 +533,23 @@ impl PeakGroupScoring {
         // ── Scan correlation features ────────────────────────────────────────
         // Build per-scan intensity profiles and compute mean fragment-vs-median
         // correlation in the mobility (scan) dimension.
+        // When scan_stop == u16::MAX (no scan-band info), resolve to the full
+        // instrument scan range so DenseScanProfileObservation can allocate.
         let (fragment_scan_correlation, template_scan_correlation) = {
+            let mob_vals = dia_data.mobility_values();
+            let (scan_start_corr, scan_stop_corr) = if scan_stop == u16::MAX && !mob_vals.is_empty()
+            {
+                (0u16, mob_vals.len() as u16)
+            } else {
+                (scan_start, scan_stop)
+            };
             let scan_profile_obs = DenseScanProfileObservation::new(
                 dia_data,
                 precursor.mz,
                 cycle_start_idx,
                 cycle_stop_idx,
-                scan_start,
-                scan_stop,
+                scan_start_corr,
+                scan_stop_corr,
                 mass_tolerance,
                 &precursor.fragment_mz,
             );
