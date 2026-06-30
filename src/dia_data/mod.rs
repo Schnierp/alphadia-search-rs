@@ -430,8 +430,7 @@ impl DIAData {
 
                 // Binary search for the start of the cycle range
                 let search_start = cycles_slice
-                    .binary_search(&(cycle_start as u16))
-                    .unwrap_or_else(|i| i);
+                    .partition_point(|&x| (x as usize) < cycle_start);
 
                 for peak_idx in search_start..cycles_slice.len() {
                     let cycle_idx = cycles_slice[peak_idx] as usize;

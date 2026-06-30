@@ -134,8 +134,7 @@ impl QuadrupoleObservation {
 
             // Binary search for cycle_start_idx
             let start_pos = cycle_indices
-                .binary_search(&(cycle_start_idx as u16))
-                .unwrap_or_else(|idx| idx);
+                .partition_point(|&x| (x as usize) < cycle_start_idx);
 
             for i in start_pos..cycle_indices.len() {
                 let cycle_idx = cycle_indices[i] as usize;
@@ -189,8 +188,7 @@ impl QuadrupoleObservation {
 
             // Binary search for cycle_start_idx
             let start_pos = cycle_indices
-                .binary_search(&(cycle_start_idx as u16))
-                .unwrap_or_else(|idx| idx);
+                .partition_point(|&x| (x as usize) < cycle_start_idx);
 
             for i in start_pos..cycle_indices.len() {
                 let cycle_idx = cycle_indices[i] as usize;
@@ -265,8 +263,7 @@ impl QuadrupoleObservation {
 
             // Binary search for cycle_start_idx
             let start_pos = cycle_indices
-                .binary_search(&(cycle_start_idx as u16))
-                .unwrap_or_else(|idx| idx);
+                .partition_point(|&x| (x as usize) < cycle_start_idx);
 
             for i in start_pos..cycle_indices.len() {
                 let cycle_idx = cycle_indices[i] as usize;
@@ -309,8 +306,7 @@ impl QuadrupoleObservation {
 
             // Binary search for start position
             let start_pos = cycle_indices
-                .binary_search(&(cycle_start_idx as u16))
-                .unwrap_or_else(|idx| idx);
+                .partition_point(|&x| (x as usize) < cycle_start_idx);
 
             // Process cycles within range
             for i in start_pos..cycle_indices.len() {
@@ -400,8 +396,7 @@ impl crate::traits::QuadrupoleObservationTrait for QuadrupoleObservation {
 
             // Binary search for start position
             let start_pos = cycle_indices
-                .binary_search(&(cycle_start_idx as u16))
-                .unwrap_or_else(|idx| idx);
+                .partition_point(|&x| (x as usize) < cycle_start_idx);
 
             // Process cycles within range
             for i in start_pos..cycle_indices.len() {
