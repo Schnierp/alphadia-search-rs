@@ -533,15 +533,22 @@ impl PeakGroupScoring {
         // ── Scan correlation features ────────────────────────────────────────
         // Build per-scan intensity profiles and compute mean fragment-vs-median
         // correlation in the mobility (scan) dimension.
-        // When scan_stop == u16::MAX (no scan-band info), resolve to the full
-        // instrument scan range so DenseScanProfileObservation can allocate.
+        // Use a NARROW scan window (±20 scans around the candidate center) to ensure
+        // dense profiles — the full candidate band (~116 scans) is too wide, producing
+        // sparse profiles where only 14% of precursors get nonzero correlation.
+        // Python uses a similarly narrow predicted mobility window.
         let (fragment_scan_correlation, template_scan_correlation) = {
             let mob_vals = dia_data.mobility_values();
             let (scan_start_corr, scan_stop_corr) = if scan_stop == u16::MAX && !mob_vals.is_empty()
             {
                 (0u16, mob_vals.len() as u16)
             } else {
-                (scan_start, scan_stop)
+                // Narrow to ±20 scans around center for dense profiles
+                let scan_center = (scan_start + scan_stop) / 2;
+                let narrow_half = 20u16;
+                let narrow_start = scan_center.saturating_sub(narrow_half);
+                let narrow_stop = (scan_center + narrow_half).min(scan_stop);
+                (narrow_start, narrow_stop)
             };
             let scan_profile_obs = DenseScanProfileObservation::new(
                 dia_data,
