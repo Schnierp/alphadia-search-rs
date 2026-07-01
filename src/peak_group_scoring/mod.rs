@@ -504,13 +504,17 @@ impl PeakGroupScoring {
             weighted_mass_deviation_ms1,
         ) = if n_isotopes > 0 && dia_data.has_ms1() {
             let isotope_mz = compute_isotope_mz(precursor.mz, precursor.charge, n_isotopes);
-            // MS1 extraction must use ALL scans (no scan-band filter).
-            // Python sums across all mobility scans in the MS1 frame; applying the
-            // narrow DIA scan-band to MS1 discards ~90% of signal.
+            // MS1 extraction uses a wider cycle window than DIA fragments:
+            // extend by 2 cycles on each side to capture the full elution peak.
+            // Python uses the same frame_limit for both but its candidate window
+            // is typically wider (~9 frames vs Rust's optimized ~7 cycles).
+            // Also uses ALL scans (no scan-band filter) since MS1 has no DIA window.
+            let ms1_cycle_start = cycle_start_idx.saturating_sub(2);
+            let ms1_cycle_stop = (cycle_stop_idx + 2).min(dia_data.rt_index().len());
             let (sum_int, height, obs_mz) = dia_data.extract_ms1_isotopes(
                 &isotope_mz,
-                cycle_start_idx,
-                cycle_stop_idx,
+                ms1_cycle_start,
+                ms1_cycle_stop,
                 0,
                 u16::MAX,
                 self.params.mass_tolerance,
